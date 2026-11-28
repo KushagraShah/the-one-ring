@@ -6,9 +6,8 @@
 .result-editor-cardio label, .result-editor-shared label { flex: 1 1 8rem; }
 .result-editor-patterns { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .result-editor-patterns span { flex-basis: 100%; }
-/* The em minimum makes fields stack as text grows, including inside narrow dialogs. */
-.result-editor-set { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8em), 1fr)); align-items: start; gap: .5rem; min-width: 0; margin: 0; padding: .75rem; border: 1px solid var(--border, #c4d2d8); border-radius: .6rem; }
-.result-editor-set legend { font-weight: 700; padding: 0 .25rem; }
+.result-editor-set { display: grid; grid-template-columns: 36px minmax(0,1fr) minmax(0,1fr) 44px; align-items: start; gap: 8px; min-width: 0; margin: 0; padding: 7px 0; border: 0; border-bottom: 1px solid #3a4a46; border-radius: 0; }
+.result-editor-set input { padding: 9px 10px; background: #151b19; color: #eff4f1; border: 1px solid #64746c; border-radius: 6px; }
 .result-editor-set button { align-self: end; justify-self: start; min-height: 44px; }
 .result-editor-error, .result-editor-summary { color: var(--danger, #a12525); font-size: .9rem; }
 .app-shell[data-theme=workout] .result-editor { --danger: #ffdada; }

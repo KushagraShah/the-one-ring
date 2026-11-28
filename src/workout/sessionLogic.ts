@@ -69,3 +69,14 @@ export function recentPerformances(workouts: Workout[], target: Exercise, limit 
   }
   return cached.results.slice(0, limit)
 }
+
+/** Limit by workouts, not occurrences: repeated results remain independently addressable. */
+export function recentWorkoutPerformances(workouts: Workout[], target: Exercise, limit = 3, now = new Date()): RecentResult[] {
+  const selected = new Set<string>()
+  return recentPerformances(workouts, target, Infinity, false, now).filter(result => {
+    if (selected.has(result.ref.workoutKey)) return true
+    if (selected.size >= limit) return false
+    selected.add(result.ref.workoutKey)
+    return true
+  })
+}

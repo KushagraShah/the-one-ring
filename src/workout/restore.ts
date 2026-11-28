@@ -10,7 +10,7 @@ export function prepareRestore(parsed: Backup, currentDays: NonNullable<Backup['
   const normalizedRoutines = { ...routines, routines: routines.routines.map(routine => routine.id === routines.active ? { ...routine, days, completed: data.completed, skippedDays: data.skippedDays || [] } : routine) }
   const exercises = parsed.library || days.flatMap(day => day.exercises).filter((exercise, index, list) => list.findIndex(item => item.name === exercise.name) === index)
   const library = exercises.map(exercise => ({ ...exercise, id: exercise.id || crypto.randomUUID() }))
-  const backup = parseBackup(JSON.stringify({ version: 1, data, warmupItems: parsed.warmupItems, days, library, routines: normalizedRoutines }))
+  const backup = parseBackup(JSON.stringify({ version: parsed.version, data, warmupItems: parsed.warmupItems, days, library, routines: normalizedRoutines }))
   // Includes stable-ID and duplicate-record checks used by the online writer.
   workspaceDocuments(backup)
   return backup

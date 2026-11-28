@@ -28,6 +28,7 @@ function downloadDrafts(drafts: { recipeMarkdown?: string; guidedRecipe?: unknow
 
 export const RecipeApp = forwardRef<RecipeHandle, Props>(function RecipeApp({ identity, view, onStatus }, ref) {
   const confirmAction = useScopedConfirm()
+  const restoreInput = useRef<HTMLInputElement>(null)
   const [data, setData] = useState<RecipeData | null>(() => {
     if (!identity.demo) return null
     const id = crypto.randomUUID()
@@ -204,6 +205,6 @@ export const RecipeApp = forwardRef<RecipeHandle, Props>(function RecipeApp({ id
           {editor && <RecipeEditor editor={editor} review={review} change={markdown => setEditor({ ...editor, markdown })} setReview={setReview} close={() => void closeEditor(true)} save={saveRecipe}/>}
       </>}
     </div>
-    <div hidden={view !== 'settings'}>{data && <div className="settings-card backup-card"><h3>Recipe backup</h3><p>Recipes, rotation, side presets, meal-prep plan and active phases. Unsaved editor text is excluded.</p><div className="settings-actions"><button className="outline-button" onClick={() => download(data)}><ArrowDownToLine size={16} aria-hidden="true"/> Export recipes</button><label className="outline-button file-button"><RotateCcw size={16} aria-hidden="true"/> Restore recipes<input type="file" accept="application/json,.json" onChange={e => { void restore(e.target.files?.[0]); e.target.value = '' }}/></label></div></div>}</div>
+    <div hidden={view !== 'settings'}>{data && <div className="settings-card backup-card"><h3>Recipe backup</h3><p>Recipes, rotation, side presets, meal-prep plan and active phases. Unsaved editor text is excluded.</p><div className="settings-actions"><button className="outline-button" onClick={() => download(data)}><ArrowDownToLine size={16} aria-hidden="true"/> Export recipes</button><button type="button" className="outline-button file-button" onClick={() => restoreInput.current?.click()}><RotateCcw size={16} aria-hidden="true"/> Restore recipes</button><input ref={restoreInput} hidden aria-label="Restore recipes" type="file" accept="application/json,.json" onChange={e => { void restore(e.target.files?.[0]); e.target.value = '' }}/></div></div>}</div>
   </>
 })

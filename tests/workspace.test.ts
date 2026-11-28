@@ -14,7 +14,7 @@ test('workspaces are split into individual records and round-trip safely', () =>
   const documents = workspaceDocuments(snapshot)
   assert.deepEqual(documents.map(item => item.kind).sort(), ['exercise', 'routine', 'settings', 'workout'])
   const records: Record<string, StoredDocument> = Object.fromEntries(documents.map(document => [`${document.kind}/${document.id}`, { ...document, revision: 1, generation: 0, dirty: false }]))
-  assert.deepEqual(workspaceFromRecords(records), { ...snapshot, data: { ...snapshot.data, skippedDays: [] } })
+  assert.deepEqual(workspaceFromRecords(records), { ...snapshot, version: 2, data: { ...snapshot.data, skippedDays: [] } })
 })
 
 test('invalid workspace or missing IDs cannot be uploaded', () => {

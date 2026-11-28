@@ -6,7 +6,7 @@ import { WORKSPACE_LIMIT, utf8Bytes } from '../backupLimits'
 type Day = { id?: string; name: string; subtitle: string; exercises: Exercise[] }
 export type CycleEvent = { id: string; at: string; type: 'completed' | 'skipped' | 'reset' | 'rollover'; day?: string; workoutId?: string; routineName?: string; daysSnapshot?: { id?: string; name: string }[]; completedBefore?: string[]; skippedBefore?: string[] }
 type Routine = { id: string; name: string; days: Day[]; completed: string[]; skippedDays?: string[]; rotations?: Rotation[]; cycleHistory?: CycleEvent[] }
-export type Backup = { version: 1; data: { completed: string[]; skippedDays?: string[]; workouts: Workout[]; session: Session | null }; warmupItems: string[]; days?: Day[]; library?: Exercise[]; routines?: { active: string; routines: Routine[] } }
+export type Backup = { version: 1 | 2; data: { completed: string[]; skippedDays?: string[]; workouts: Workout[]; session: Session | null }; warmupItems: string[]; days?: Day[]; library?: Exercise[]; routines?: { active: string; routines: Routine[] } }
 
 const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 const text = (v: unknown): v is string => typeof v === 'string'
@@ -14,7 +14,7 @@ const optText = (v: unknown) => v === undefined || text(v)
 const safeLink = (v: unknown) => { if (v === undefined || v === '') return true; if (!text(v)) return false; try { return ['http:', 'https:'].includes(new URL(v).protocol) } catch { return false } }
 const strings = (v: unknown) => Array.isArray(v) && v.every(text)
 const arrayOf = (v: unknown, fn: (x: unknown) => boolean) => Array.isArray(v) && v.every(fn)
-const exercise = (v: unknown) => obj(v) && text(v.name) && text(v.equipment) && text(v.sets) && optText(v.id) && optText(v.note) && optText(v.instructions) && safeLink(v.video) && optText(v.sessionSlotId) && (v.sessionSource === undefined || ['planned', 'cycle', 'substitution', 'extra'].includes(String(v.sessionSource))) && (v.tags === undefined || strings(v.tags)) && (v.archived === undefined || typeof v.archived === 'boolean') && (v.alternatives === undefined || strings(v.alternatives)) && (v.kind === undefined || v.kind === 'strength' || v.kind === 'cardio')
+const exercise = (v: unknown) => obj(v) && text(v.name) && text(v.equipment) && text(v.sets) && optText(v.id) && optText(v.note) && optText(v.instructions) && safeLink(v.video) && optText(v.sessionSlotId) && (v.sessionSource === undefined || ['planned', 'cycle', 'substitution', 'extra'].includes(String(v.sessionSource))) && (v.tags === undefined || strings(v.tags)) && (v.classification === undefined || (obj(v.classification) && optText(v.classification.muscle) && optText(v.classification.form) && optText(v.classification.equipment))) && (v.archived === undefined || typeof v.archived === 'boolean') && (v.alternatives === undefined || strings(v.alternatives)) && (v.kind === undefined || v.kind === 'strength' || v.kind === 'cardio')
 const day = (v: unknown) => obj(v) && optText(v.id) && text(v.name) && text(v.subtitle) && arrayOf(v.exercises, exercise)
 const set = (v: unknown) => obj(v) && text(v.weight) && text(v.reps) && typeof v.done === 'boolean'
 const cardio = (v: unknown) => obj(v) && text(v.duration) && text(v.speed) && text(v.incline) && typeof v.done === 'boolean'
@@ -28,13 +28,28 @@ const rotation = (v: unknown) => obj(v) && text(v.id) && text(v.name) && text(v.
 const cycleEvent = (v: unknown) => obj(v) && text(v.id) && text(v.at) && !Number.isNaN(Date.parse(v.at)) && ['completed', 'skipped', 'reset', 'rollover'].includes(String(v.type)) && optText(v.day) && optText(v.workoutId) && optText(v.routineName) && (v.daysSnapshot === undefined || arrayOf(v.daysSnapshot, item => obj(item) && optText(item.id) && text(item.name))) && (v.completedBefore === undefined || strings(v.completedBefore)) && (v.skippedBefore === undefined || strings(v.skippedBefore))
 const routine = (v: unknown) => obj(v) && text(v.id) && text(v.name) && arrayOf(v.days, day) && Array.isArray(v.days) && v.days.length > 0 && strings(v.completed) && (v.skippedDays === undefined || strings(v.skippedDays)) && (v.rotations === undefined || arrayOf(v.rotations, rotation)) && (v.cycleHistory === undefined || arrayOf(v.cycleHistory, cycleEvent))
 
-export function parseBackup(input: string): Backup {
-  if (utf8Bytes(input) > WORKSPACE_LIMIT) throw new Error('Backup is too large.')
-  const value: unknown = JSON.parse(input)
-  if (!obj(value) || value.version !== 1 || !obj(value.data) || !strings(value.data.completed) || (value.data.skippedDays !== undefined && !strings(value.data.skippedDays)) || !arrayOf(value.data.workouts, workout) || !session(value.data.session) || !strings(value.warmupItems) || (value.days !== undefined && (!arrayOf(value.days, day) || (value.days as unknown[]).length === 0)) || (value.library !== undefined && !arrayOf(value.library, exercise))) throw new Error('Invalid backup data.')
+function checkBackupSize(input: string) {
+  // UTF-8 needs at most three bytes per UTF-16 code unit, including surrogate pairs.
+  // Allocate an encoded copy only when this upper bound can exceed the byte limit.
+  if (input.length * 3 > WORKSPACE_LIMIT && utf8Bytes(input) > WORKSPACE_LIMIT) throw new Error('Backup is too large.')
+}
+
+function validateBackup(value: unknown): Backup {
+  if (!obj(value) || (value.version !== 1 && value.version !== 2) || !obj(value.data) || !strings(value.data.completed) || (value.data.skippedDays !== undefined && !strings(value.data.skippedDays)) || !arrayOf(value.data.workouts, workout) || !session(value.data.session) || !strings(value.warmupItems) || (value.days !== undefined && (!arrayOf(value.days, day) || (value.days as unknown[]).length === 0)) || (value.library !== undefined && !arrayOf(value.library, exercise))) throw new Error('Invalid backup data.')
   if (value.routines !== undefined) {
     const book = value.routines
     if (!obj(book) || !text(book.active) || !arrayOf(book.routines, routine) || !(book.routines as Routine[]).some(item => item.id === book.active)) throw new Error('Invalid routines in backup.')
   }
   return value as Backup
+}
+
+export function parseBackup(input: string): Backup {
+  checkBackupSize(input)
+  return validateBackup(JSON.parse(input))
+}
+
+/** Internal: the caller owns this JSON-normalized graph; retain the assembled byte limit. */
+export function backupFromOwnedJson(value: unknown): Backup {
+  checkBackupSize(JSON.stringify(value))
+  return validateBackup(value)
 }

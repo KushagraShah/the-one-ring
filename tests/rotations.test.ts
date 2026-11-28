@@ -60,3 +60,15 @@ test('explicit cycle selection advances while ordinary replacement and extra do 
   assert.deepEqual(advanceRotations([cycle], extra.exercises, ['C']), [cycle])
   assert.throws(() => replaceSessionExercise(session, planned, { ...c, id: 'not-in-cycle' }, [], cardio, cycle))
 })
+
+test('legacy duplicate names never acquire a variant or cycle when library order changes', () => {
+  const duplicate = { ...a, id: 'other' }
+  const legacy = { name: 'A', equipment: '', sets: '', routineSlotId: 'legacy' }
+  for (const library of [[a, duplicate, b, c], [duplicate, a, b, c]]) {
+    const result = planExercises('Push', [legacy], library, [group])[0]
+    assert.equal(result.id, undefined)
+    assert.equal(result.rotationGroupId, undefined)
+    assert.equal(result.routineSlotId, 'legacy')
+  }
+  assert.equal(planExercises('Push', [legacy], [a, b, c], [group])[0].id, 'a')
+})

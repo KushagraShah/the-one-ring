@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { SupabaseClient } from '@supabase/supabase-js'
-import { OnlineWorkoutStore, memoryStorage, seedStorage } from '../src/workout/online'
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { OnlineWorkoutStore, memoryStorage, seedStorage, workoutFetch } from '../src/workout/online'
 import type { Backup } from '../src/workout/backup'
 
 const exercise = { id: '10000000-0000-4000-8000-000000000001', name: 'Press', equipment: 'Machine', sets: '' }
@@ -63,4 +63,132 @@ test('workout edits during a pending request are saved after its revision', asyn
   const docs = requests[1].p_documents as { kind: string; body: { warmupItems?: string[] } }[]
   assert.deepEqual(docs.find(doc => doc.kind === 'settings')?.body.warmupItems, ['newer'])
   assert.notEqual(requests[0].p_operation, requests[1].p_operation)
+})
+
+test('workout fetch preserves exact JSON bytes, request options and rejection identity across retries', async () => {
+  const nativeFetch = globalThis.fetch
+  const requests: [RequestInfo | URL, RequestInit | undefined][] = []
+  const offline = new Error('offline'), signal = new AbortController().signal
+  const headers = { 'content-type': 'application/json', authorization: 'Bearer fake-test-token', apikey: 'sb_publishable_test' }
+  const body = JSON.stringify({ p_owner: 'owner', p_revision: 7, p_operation: 'stable-operation', p_documents: [{ kind: 'settings', body: { historyFormat: 3, warmupItems: ['é 漢 😀 \ud800', 'line\nbreak'] } }] })
+  const init: RequestInit = { method: 'POST', headers, body, signal, credentials: 'omit', cache: 'no-store' }
+  const input = new URL('https://project.example.invalid/rest/v1/rpc/tor_online_workout_write')
+  globalThis.fetch = async (input, init) => { requests.push([input, init]); throw offline }
+  try {
+    await assert.rejects(workoutFetch(input, init), error => error === offline)
+    assert.equal(requests.length, 1, 'the fetch adapter adds no retry')
+    await assert.rejects(workoutFetch(input, init), error => error === offline)
+    for (const [actualInput, actual] of requests) {
+      assert.equal(actualInput, input)
+      assert.equal(actual!.headers, headers)
+      assert.equal(actual!.signal, signal)
+      assert.equal(actual!.credentials, init.credentials)
+      assert.equal(actual!.cache, init.cache)
+      assert.equal(actual!.method, init.method)
+      assert(actual!.body instanceof Blob)
+      assert.equal(await actual!.body.text(), body)
+      assert.deepEqual(new Uint8Array(await actual!.body.arrayBuffer()), new TextEncoder().encode(body))
+    }
+    assert.equal(init.body, body, 'the SDK request options are not mutated')
+  } finally { globalThis.fetch = nativeFetch }
+})
+
+test('workout fetch passes other endpoints and non-string bodies through unchanged', async () => {
+  const nativeFetch = globalThis.fetch
+  const response = new Response('{malformed', { status: 409, statusText: 'Conflict', headers: { 'x-test-response': 'retained' } })
+  let actual: [RequestInfo | URL, RequestInit | undefined] | undefined
+  globalThis.fetch = async (input, init) => { actual = [input, init]; return response }
+  try {
+    for (const [input, init] of [
+      ['https://project.example.invalid/rest/v1/rpc/tor_online_workout_read', { method: 'POST', body: '{}' }],
+      ['https://project.example.invalid/rest/v1/rpc/tor_online_habit_write', { method: 'POST', body: '{}' }],
+      ['https://project.example.invalid/auth/v1/token', { method: 'POST', body: '{}' }],
+      ['/auth/v1/token', { method: 'POST', body: '{}' }],
+      ['/rest/v1/rpc/tor_online_workout_write', { method: 'POST', body: '{}' }],
+      ['https://[invalid-url', { method: 'POST', body: '{}' }],
+      ['https://project.example.invalid/rest/v1/rpc/tor_online_workout_write', { method: 'GET' }],
+      ['https://project.example.invalid/rest/v1/rpc/tor_online_workout_write', { method: 'POST', body: new Blob(['{}']) }],
+      [new URL('https://project.example.invalid/rest/v1/rpc/tor_online_recipe_write'), { method: 'POST', body: '{}' }],
+      [new Request('https://project.example.invalid/rest/v1/rpc/tor_online_workout_write', { method: 'POST', body: '{}' }), undefined],
+    ] as [RequestInfo | URL, RequestInit | undefined][]) {
+      assert.equal(await workoutFetch(input, init), response)
+      assert.equal(actual![0], input)
+      assert.equal(actual![1], init)
+    }
+    assert.equal(response.status, 409)
+    assert.equal(response.headers.get('x-test-response'), 'retained')
+    assert.equal(await response.text(), '{malformed', 'the adapter does not parse or consume responses')
+  } finally { globalThis.fetch = nativeFetch }
+})
+
+test('configured Supabase transport retains Auth, Habit, Recipe and workout request and response semantics', async () => {
+  const nativeFetch = globalThis.fetch
+  const signal = new AbortController().signal
+  const key = 'sb_publishable_transport_test', owner = '10000000-0000-4000-8000-000000000001'
+  const options = { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } }
+  const scenarios = [
+    { status: 200, body: '{"status":"ok","revision":8}' },
+    { status: 200, body: '{"status":"conflict"}' },
+    { status: 403, body: '{"code":"42501","message":"owner mismatch","details":"RLS","hint":""}' },
+    { status: 200, body: '{malformed' },
+    { status: 400, body: '{malformed' },
+  ]
+  try {
+    for (const scenario of scenarios) {
+      const outcomes: unknown[] = [], requests: unknown[][] = []
+      for (const adapt of [false, true]) {
+        const captured: unknown[] = []
+        const mockFetch: typeof fetch = async (input, init) => {
+          assert.equal(init!.method, 'POST')
+          assert.equal(init!.signal, signal)
+          const path = new URL(String(input)).pathname
+          assert.equal(init!.body instanceof Blob, adapt && path.endsWith('/tor_online_workout_write'))
+          const body = init!.body instanceof Blob ? await init!.body.text() : init!.body
+          const headers = new Headers(init!.headers)
+          assert.equal(headers.get('authorization'), `Bearer ${key}`)
+          assert.equal(headers.get('apikey'), key)
+          assert.equal(headers.get('content-type'), 'application/json')
+          captured.push({ url: String(input), method: init!.method, headers: [...headers], body })
+          return new Response(scenario.body, { status: scenario.status, headers: { 'content-type': 'application/json' } })
+        }
+        globalThis.fetch = mockFetch
+        const client = createClient('https://project.example.invalid', key, { ...options, global: { fetch: adapt ? workoutFetch : mockFetch } })
+        const results = []
+        for (const app of ['workout', 'habit', 'recipe']) {
+          results.push(await client.rpc(`tor_online_${app}_read`, { p_owner: owner }).abortSignal(signal))
+          results.push(await client.rpc(`tor_online_${app}_write`, { p_owner: owner, p_revision: 7, p_operation: 'stable-operation', [app === 'workout' ? 'p_documents' : 'p_data']: app === 'workout' ? [] : { version: 1 } }).abortSignal(signal))
+        }
+        requests.push(captured)
+        outcomes.push(results)
+      }
+      assert.deepEqual(outcomes[1], outcomes[0], `SDK parsing retains HTTP ${scenario.status}: ${scenario.body}`)
+      assert.deepEqual(requests[1], requests[0], 'owner, operation, revision, auth headers and wire JSON remain identical')
+    }
+
+    const authRequests: unknown[] = [], authResults: unknown[] = []
+    for (const adapt of [false, true]) {
+      const mockFetch: typeof fetch = async (input, init) => {
+        const headers = new Headers(init!.headers)
+        assert.equal(init!.method, 'GET')
+        assert.equal(init!.body, undefined)
+        assert.equal(headers.get('authorization'), 'Bearer fake-user-token')
+        assert.equal(headers.get('apikey'), key)
+        authRequests.push({ url: String(input), headers: [...headers] })
+        return new Response(JSON.stringify({ id: owner, aud: 'authenticated', role: 'authenticated', email: 'test@example.invalid', user_metadata: {} }), { headers: { 'content-type': 'application/json' } })
+      }
+      globalThis.fetch = mockFetch
+      const client = createClient('https://project.example.invalid', key, { ...options, global: { fetch: adapt ? workoutFetch : mockFetch } })
+      authResults.push(await client.auth.getUser('fake-user-token'))
+    }
+    assert.deepEqual(authResults[1], authResults[0])
+    assert.deepEqual(authRequests[1], authRequests[0])
+  } finally { globalThis.fetch = nativeFetch }
+})
+
+test('workout fetch forwards Request inputs and preserves an already aborted signal', async () => {
+  const input = new Request('https://project.example.invalid/rest/v1/rpc/tor_online_workout_write', { method: 'POST', body: '{"original":true}' })
+  const controller = new AbortController(), reason = new Error('cancelled before upload')
+  controller.abort(reason)
+  await assert.rejects(workoutFetch(input, { method: 'POST', body: '{"override":"é 😀"}', signal: controller.signal }), error => error === reason)
+  assert.equal(await input.text(), '{"original":true}', 'fetch options do not consume or replace the input Request body')
 })

@@ -1,0 +1,48 @@
+import { test, expect, type Page } from '@playwright/test'
+
+async function openDemoWorkouts(page: Page) {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Explore the demo' }).click()
+  await page.locator('.app-strip:visible').getByRole('button', { name: 'Workouts', exact: true }).click()
+}
+
+test('suspended session draft is guarded on departure and retained on contextual return', async ({ page }) => {
+  await openDemoWorkouts(page)
+  await page.getByRole('button', { name: 'Start workout', exact: true }).click()
+  await page.getByLabel('Reps', { exact: true }).first().fill('37')
+  await page.getByRole('button', { name: 'Exercise library', exact: true }).click()
+  await expect(page.locator('dialog.workout-sheet')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Activity', exact: true }).click()
+  const guard = page.getByRole('dialog', { name: 'Discard workout drafts?' })
+  await expect(guard).toBeVisible()
+  await guard.getByRole('button', { name: 'Go back' }).click()
+  await page.getByRole('button', { name: 'Return to workout' }).click()
+  await expect(page.getByLabel('Reps', { exact: true }).first()).toHaveValue('37')
+  await page.getByRole('button', { name: 'Exercise library', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'Activity', exact: true }).click()
+  await guard.getByRole('button', { name: 'Discard and leave' }).click()
+  await page.getByRole('button', { name: 'Workout', exact: true }).click()
+  await page.getByRole('button', { name: /Workout in progress/ }).click()
+  await expect(page.getByLabel('Reps', { exact: true }).first()).not.toHaveValue('37')
+})
+
+test('suspended routine draft is guarded and a reverted edit is pristine', async ({ page }) => {
+  await openDemoWorkouts(page)
+  await page.getByRole('button', { name: 'Build routine', exact: true }).click()
+  await expect(page.getByText('Demo only · resets on refresh')).toBeVisible()
+  const name = page.getByLabel('Day name')
+  const original = await name.inputValue()
+  await name.fill('Temporary name')
+  await name.fill(original)
+  await expect(page.getByRole('button', { name: 'Save changes', exact: true })).toBeDisabled()
+  await name.fill('Retained draft')
+  await page.getByRole('button', { name: 'Exercise library', exact: true }).click()
+  await page.getByRole('button', { name: 'Activity', exact: true }).click()
+  const guard = page.getByRole('dialog', { name: 'Discard workout drafts?' })
+  await expect(guard).toBeVisible()
+  await guard.getByRole('button', { name: 'Go back' }).click()
+  await page.getByRole('button', { name: 'Return to routine draft' }).click()
+  await expect(page.getByLabel('Day name')).toHaveValue('Retained draft')
+})

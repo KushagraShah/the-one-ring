@@ -1,18 +1,20 @@
-import { DetailView } from '../DetailView'
+import { formatWorkoutDate } from './workoutDates'
 import { ChoiceSelect } from '../ChoiceSelect'
 import { useScopedConfirm } from '../AppDialog'
-import { useEffect, useState } from 'react'
-import { ArrowLeft, Check, ChevronLeft, ChevronRight, List, Plus, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowLeft, ChevronLeft, ChevronRight, List, Plus, X } from 'lucide-react'
 import type { Exercise } from './ExerciseLibrary'
 import type { Rotation } from './rotations'
 import { addSessionExercise, adjacentExercise, exerciseComplete, recentPerformances, replaceSessionExercise, sessionAccountedFor, toggleSessionSkip } from './sessionLogic'
 import { ResultTable } from './ResultTable'
-import { ExerciseDetails } from './ExerciseDetails'
 import { InfoTip } from '../InfoTip'
 import { SetupText } from './SetupText'
 import { Sheet } from './Sheet'
 import { ExercisePicker } from './ExercisePicker'
 import { useDraftCapture } from '../app/DraftCapture'
+import { ResultEditor } from './ResultEditor'
+import { evaluateResult, prefillSets } from './resultRules'
+import { occurrenceKey, type OccurrenceRef } from './historySelectors'
 
 export type SetEntry = { weight: string; reps: string; done: boolean }
 export type CardioEntry = { duration: string; speed: string; incline: string; done: boolean }
@@ -24,12 +26,11 @@ export type Session = { id?: string; day: string; dayId?: string; exercises: Exe
 const blankCardio = (): CardioEntry => ({ duration: '', speed: '', incline: '', done: false })
 export const isCardio = (exercise: Exercise) => exercise.kind === 'cardio' || (!exercise.kind && /treadmill/i.test(exercise.name))
 export function previousFor(workouts: Workout[], target: Exercise): WorkoutExercise | undefined {
-  return recentPerformances(workouts, target, 1)[0]?.exercise
+  return recentPerformances(workouts, target, Infinity, true).find(({ exercise }) => evaluateResult(exercise.sets, exercise.cardio).length === 0)?.exercise
 }
 export function startingSets(exercise: Exercise, workouts: Workout[]): SetEntry[] {
   const previous = previousFor(workouts, exercise)
-  if (previous?.sets.length === 3) return previous.sets.map(set => ({ ...set, done: false }))
-  return Array.from({ length: 3 }, () => ({ weight: '', reps: '', done: false }))
+  return prefillSets(previous?.sets)
 }
 
 type Props = {
@@ -42,10 +43,14 @@ type Props = {
   onBack: () => void
   onCancel: () => void
   onDirty: (dirty: boolean) => void
+  onDraftSummary: (names: string[]) => void
   onSetup: (exercise: Exercise, note: string) => void
+  onLibrary: (exercise: Exercise) => void
+  onOpenHistory?: (ref: OccurrenceRef) => void
+  active: boolean
 }
 
-export function WorkoutSession({ session, workouts, library, rotations, onChange, onFinish, onBack, onCancel, onDirty, onSetup }: Props) {
+export function WorkoutSession({ session, workouts, library, rotations, onChange, onFinish, onBack, onCancel, onDirty, onDraftSummary, onSetup, onLibrary, onOpenHistory, active }: Props) {
   const confirmAction = useScopedConfirm()
   const [expanded, setExpanded] = useState<string | null>(() => session.exercises.find(exercise => !session.skipped.includes(exercise.name) && !exerciseComplete(session, exercise))?.name || session.exercises[0]?.name || null)
   const [drafts, setDrafts] = useState<Record<string, SetEntry[]>>({})
@@ -58,106 +63,125 @@ export function WorkoutSession({ session, workouts, library, rotations, onChange
   const [setupEdit, setSetupEdit] = useState<string | null>(null)
   const [setupDraft, setSetupDraft] = useState('')
   const [overviewOpen, setOverviewOpen] = useState(false)
-  useDraftCapture('workout-session', { sessionId: session.id, day: session.day, expanded, sets: drafts, cardio: cardioDrafts, notes: noteDrafts, setupExercise: setupEdit, setup: setupDraft }, Boolean(Object.keys(drafts).length || Object.keys(cardioDrafts).length || Object.keys(noteDrafts).length || setupEdit))
-  useEffect(() => { onDirty(Boolean(Object.keys(drafts).length || Object.keys(cardioDrafts).length || Object.keys(noteDrafts).length || setupEdit)); return () => onDirty(false) }, [drafts, cardioDrafts, noteDrafts, setupEdit, onDirty])
+  const [, refreshHistory] = useState(0)
+  useEffect(() => {
+    const refresh = () => refreshHistory(value => value + 1)
+    const schedule = () => {
+      const now = new Date()
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+      return window.setTimeout(() => { refresh(); timer = schedule() }, midnight.getTime() - now.getTime() + 50)
+    }
+    let timer = schedule()
+    document.addEventListener('visibilitychange', refresh)
+    return () => { window.clearTimeout(timer); document.removeEventListener('visibilitychange', refresh) }
+  }, [])
+  const headingRef = useRef<HTMLDivElement>(null)
+  const focusHeading = () => requestAnimationFrame(() => headingRef.current?.focus())
+  const wasActive = useRef(active)
+  useEffect(() => {
+    if (active && !wasActive.current) focusHeading()
+    wasActive.current = active
+  }, [active])
+  const setupDirty = Boolean(setupEdit && setupDraft !== (session.exercises.find(item => item.name === setupEdit)?.note || ''))
+  const draftNames = session.exercises.filter(item =>
+    (drafts[item.name] !== undefined && JSON.stringify(drafts[item.name].map(({ weight, reps }) => ({ weight, reps }))) !== JSON.stringify((session.entries[item.name] || []).map(({ weight, reps }) => ({ weight, reps }))))
+    || (cardioDrafts[item.name] !== undefined && ['duration', 'speed', 'incline'].some(key => cardioDrafts[item.name][key as 'duration' | 'speed' | 'incline'] !== (session.cardio?.[item.name] || blankCardio())[key as 'duration' | 'speed' | 'incline']))
+    || (noteDrafts[item.name] !== undefined && noteDrafts[item.name] !== (session.notes?.[item.name] || ''))
+    || (setupDirty && setupEdit === item.name)
+  ).map(item => item.name)
+  const draftSummary = JSON.stringify(draftNames)
+  useEffect(() => { onDraftSummary(JSON.parse(draftSummary) as string[]) }, [draftSummary, onDraftSummary])
+  const currentExercise = session.exercises.find(item => item.name === expanded)
+  const previous = currentExercise ? recentPerformances(workouts, currentExercise, 1) : []
+  const dirty = Object.entries(drafts).some(([name, sets]) => JSON.stringify(sets.map(({ weight, reps }) => ({ weight, reps }))) !== JSON.stringify((session.entries[name] || []).map(({ weight, reps }) => ({ weight, reps }))))
+    || Object.entries(cardioDrafts).some(([name, value]) => { const original = session.cardio?.[name] || blankCardio(); return value.duration !== original.duration || value.speed !== original.speed || value.incline !== original.incline })
+    || Object.entries(noteDrafts).some(([name, value]) => value !== (session.notes?.[name] || ''))
+    || setupDirty
+  useDraftCapture('workout-session', { sessionId: session.id, day: session.day, expanded, sets: drafts, cardio: cardioDrafts, notes: noteDrafts, setupExercise: setupEdit, setup: setupDraft }, dirty)
+  useEffect(() => { onDirty(dirty); return () => onDirty(false) }, [dirty, onDirty])
   const navigate = async (offset: number) => {
-    if (setupEdit && !await confirmAction('Discard unsaved setup changes?')) return
+    if (setupDirty && !await confirmAction('Discard unsaved setup changes?', 'Discard setup edits', 'Keep editing')) return
     const next = expanded && adjacentExercise(session, expanded, offset)
-    if (next) setExpanded(next)
+    if (next) { setExpanded(next); focusHeading() }
     setSetupEdit(null); setError('')
   }
-  const updateSet = (name: string, index: number, field: 'weight' | 'reps', value: string) => {
-    const stored = drafts[name] || session.entries[name] || []
-    const entries = Array.from({ length: Math.max(3, stored.length) }, (_, i) => ({ ...(stored[i] || { weight: '', reps: '', done: false }), done: false }))
-    entries[index] = { ...entries[index], [field]: value }
-    setDrafts(current => ({ ...current, [name]: entries }))
-  }
-  const updateWeight = (name: string, value: string) => {
-    const stored = drafts[name] || session.entries[name] || []
-    setDrafts(current => ({ ...current, [name]: Array.from({ length: Math.max(3, stored.length) }, (_, i) => ({ ...(stored[i] || { reps: '', done: false }), weight: value, done: false })) }))
-  }
-  const updateCardio = (name: string, patch: Partial<CardioEntry>) => setCardioDrafts(current => ({ ...current, [name]: { ...(current[name] || session.cardio?.[name] || blankCardio()), ...patch } }))
   const commit = (next: Session) => {
     onChange(next); return true
   }
   const add = async (id: string) => {
     const exercise = library.find(item => item.id === id)
     if (!exercise) return
-    if (setupEdit && !await confirmAction('Discard unsaved setup changes and add this exercise?')) return
+    if (setupDirty && !await confirmAction('Discard unsaved setup changes and add this exercise?', 'Discard and add', 'Keep editing')) return
     if (session.exercises.some(item => item.name === exercise.name)) { setError('This exercise is already in the workout.'); return }
     const previousCardio = previousFor(workouts, exercise)?.cardio
     onChange(addSessionExercise(session, exercise, startingSets(exercise, workouts), previousCardio ? { ...previousCardio, done: false } : blankCardio()))
-    setExpanded(exercise.name); setPicker(null); setSetupEdit(null); setError('')
+    setExpanded(exercise.name); setPicker(null); setSetupEdit(null); setError(''); focusHeading()
   }
-  const swap = async (exercise: Exercise, replacement: Exercise | undefined, cycle?: Rotation) => {
+  const swap = async (exercise: Exercise, replacement: Exercise | undefined, cycle?: Rotation, restoreCycle = false) => {
     if (!replacement) return
     const name = replacement.name
     if (session.exercises.some(item => item.name === name)) { setError('This exercise is already in the workout.'); return }
     const entries = session.entries[exercise.name] || []
-    if ((entries.some(set => set.done) || session.cardio?.[exercise.name]?.done || drafts[exercise.name] || cardioDrafts[exercise.name] || noteDrafts[exercise.name] !== undefined || session.notes?.[exercise.name] || setupEdit) && !await confirmAction('Replacing this exercise removes its result, notes and any unsaved setup edits from today’s workout. Continue?')) return
+    if ((entries.some(set => set.done) || session.cardio?.[exercise.name]?.done || draftNames.includes(exercise.name) || session.notes?.[exercise.name]) && !await confirmAction('Replacing this exercise removes its result, notes and any unsaved setup edits from today’s workout.', 'Replace exercise', 'Keep exercise')) return
     const previousCardio = previousFor(workouts, replacement)?.cardio
     setDrafts(current => { const next = { ...current }; delete next[exercise.name]; return next })
     setCardioDrafts(current => { const next = { ...current }; delete next[exercise.name]; return next })
     setNoteDrafts(current => { const next = { ...current }; delete next[exercise.name]; return next })
-    onChange(replaceSessionExercise(session, exercise, replacement, startingSets(replacement, workouts), previousCardio ? { ...previousCardio, done: false } : blankCardio(), cycle))
-    setExpanded(name); setSetupEdit(null); setError('')
+    onChange(replaceSessionExercise(session, restoreCycle && cycle ? { ...exercise, rotationGroupId: cycle.id, rotationMode: 'primary' } : exercise, replacement, startingSets(replacement, workouts), previousCardio ? { ...previousCardio, done: false } : blankCardio(), cycle))
+    setExpanded(name); setSetupEdit(null); setError(''); focusHeading()
   }
   return <>
     <div className="session-top"><button className="back-link" onClick={onBack}><ArrowLeft size={15}/> Leave</button><strong>{session.day} · In progress</strong><InfoTip label="About changes during a workout">Setup edits update your exercise library. Results and notes belong to this workout; replacements and extras do not change your routine. Cycle progress is recorded when you finish.</InfoTip><button className="outline-button" onClick={onFinish}>{sessionAccountedFor(session) ? 'Finish' : 'Finish early'}</button><button className="outline-button danger-action" onClick={onCancel}><X size={16} aria-hidden="true"/> Cancel workout</button></div>
     <div className="session-layout"><section>
-      {session.exercises.length > 0 && <div className="session-strip"><div className="session-strip-items" aria-label="Exercises in this workout">{session.exercises.map((item, index) => { const skipped = session.skipped.includes(item.name); const completed = exerciseComplete(session, item); return <button key={item.sessionItemId || item.name} className={`session-chip ${expanded === item.name ? 'current' : ''} ${completed ? 'done' : skipped ? 'skipped' : ''}`} aria-label={`${index + 1}. ${item.name}, ${completed ? 'completed' : skipped ? 'skipped' : 'not completed'}`} aria-current={expanded === item.name ? 'step' : undefined} onClick={async () => { if (setupEdit && !await confirmAction('Discard unsaved setup changes?')) return; setSetupEdit(null); setExpanded(item.name); setError('') }}>{completed ? '✓' : skipped ? '–' : index + 1}</button> })}</div><button className="session-list-button" aria-label="Workout overview" onClick={() => setOverviewOpen(true)}><List size={18}/></button></div>}
-      {overviewOpen && <Sheet title="Workout overview" onClose={() => setOverviewOpen(false)}>{session.exercises.map((item, index) => { const skipped = session.skipped.includes(item.name); const completed = exerciseComplete(session, item); return <button className="sheet-row" key={item.sessionItemId || item.name} onClick={async () => { if (setupEdit && !await confirmAction('Discard unsaved setup changes?')) return; setSetupEdit(null); setExpanded(item.name); setOverviewOpen(false) }}><span>{index + 1}. {item.name}</span><small>{completed ? '✓ Completed' : skipped ? '– Skipped' : 'To do'}</small></button> })}</Sheet>}
+      {session.exercises.length > 0 && <div className="session-strip"><div className="session-strip-items" aria-label="Exercises in this workout">{session.exercises.map((item, index) => { const skipped = session.skipped.includes(item.name); const completed = exerciseComplete(session, item); return <button key={item.sessionItemId || item.name} className={`session-chip ${expanded === item.name ? 'current' : ''} ${completed ? 'done' : skipped ? 'skipped' : ''}`} aria-label={`${index + 1}. ${item.name}, ${completed ? 'completed' : skipped ? 'skipped' : 'not completed'}`} aria-current={expanded === item.name ? 'step' : undefined} onClick={async () => { if (setupDirty && !await confirmAction('Discard unsaved setup changes?', 'Discard setup edits', 'Keep editing')) return; setSetupEdit(null); setExpanded(item.name); setError(''); focusHeading() }}>{completed ? '✓' : skipped ? '–' : index + 1}</button> })}</div><button className="session-list-button" aria-label="Workout overview" onClick={() => setOverviewOpen(true)}><List size={18}/></button></div>}
+      {overviewOpen && <Sheet title="Workout overview" onClose={() => setOverviewOpen(false)}>{session.exercises.map((item, index) => { const skipped = session.skipped.includes(item.name); const completed = exerciseComplete(session, item); return <button className="sheet-row" key={item.sessionItemId || item.name} onClick={async () => { if (setupDirty && !await confirmAction('Discard unsaved setup changes?', 'Discard setup edits', 'Keep editing')) return; setSetupEdit(null); setExpanded(item.name); setOverviewOpen(false); focusHeading() }}><span>{index + 1}. {item.name}</span><small>{completed ? '✓ Completed' : skipped ? '– Skipped' : 'To do'}</small></button> })}</Sheet>}
       {session.exercises.length === 0 && <p>Add an exercise to start this workout.</p>}
       {error && <p role="alert" className="form-error">{error}</p>}
       <div className="exercise-list">{session.exercises.map((exercise, index) => {
         if (exercise.name !== expanded) return null
         const stored = drafts[exercise.name] || session.entries[exercise.name] || []
-        const entries = Array.from({ length: Math.max(3, stored.length) }, (_, i) => stored[i] || { weight: '', reps: '', done: false })
+        const entries = stored
         const cardio = cardioDrafts[exercise.name] || session.cardio?.[exercise.name] || blankCardio()
         const cardioType = isCardio(exercise)
         const completed = exerciseComplete(session, exercise)
         const skipped = session.skipped.includes(exercise.name)
-        const previous = recentPerformances(workouts, exercise, 3)
         const cycle = rotations.find(group => group.id === exercise.rotationGroupId && exercise.id && group.options.includes(exercise.id))
+        const planned = session.plan?.find(item => item.slotId === exercise.sessionSlotId)
+        const plannedCycle = exercise.sessionSource === 'substitution' && planned?.cycleId ? rotations.find(group => group.id === planned.cycleId && planned.exerciseId && group.options.includes(planned.exerciseId)) : undefined
         const open = expanded === exercise.name
         return <div className={`exercise-card ${open ? 'open' : ''} ${completed ? 'exercise-done' : skipped ? 'exercise-skipped' : ''}`} key={`${exercise.name}-${index}`}>
-          <div className="exercise-header sticky-exercise"><button className="exercise-nav-arrow" aria-label="Previous exercise" disabled={session.exercises.length < 2} onClick={() => navigate(-1)}><ChevronLeft size={20}/></button><span className="exercise-name"><strong>{exercise.name}</strong><small>{skipped ? '– Skipped' : completed ? '✓ Completed' : exercise.equipment || 'To do'} · {index + 1} of {session.exercises.length}</small></span><button className="exercise-nav-arrow" aria-label="Next exercise" disabled={session.exercises.length < 2} onClick={() => navigate(1)}><ChevronRight size={20}/></button></div>
-          {open && <div className="exercise-body">{skipped ? <div className="skipped-summary"><span>– Skipped for this workout</span><button className="outline-button" onClick={() => { const change = toggleSessionSkip(session, exercise, entries, cardio); commit(change.session) }}>Undo skip</button></div> : completed && editing !== exercise.name && !completedDetails[exercise.name] ? <div className="completed-summary"><div><strong>✓ Log saved</strong><small>Today · In progress</small><ResultTable sets={session.entries[exercise.name] || []} cardio={cardioType ? session.cardio?.[exercise.name] : undefined}/>{session.notes?.[exercise.name] && <p>{session.notes[exercise.name]}</p>}</div><div className="completed-actions"><button className="outline-button" onClick={() => setEditing(exercise.name)}>Edit log</button><button className="text-button" onClick={() => setCompletedDetails(current => ({ ...current, [exercise.name]: true }))}>Setup &amp; history</button></div></div> : <>
+          <div ref={headingRef} tabIndex={-1} className="exercise-header sticky-exercise"><button className="exercise-nav-arrow" aria-label="Previous exercise" disabled={session.exercises.length < 2} onClick={() => navigate(-1)}><ChevronLeft size={20}/></button><span className="exercise-name"><strong>{exercise.name}</strong><small>{skipped ? '– Skipped' : completed ? '✓ Completed' : exercise.equipment || 'To do'} · {index + 1} of {session.exercises.length}</small></span><button className="exercise-nav-arrow" aria-label="Next exercise" disabled={session.exercises.length < 2} onClick={() => navigate(1)}><ChevronRight size={20}/></button></div>
+          {open && <div className="exercise-body">{skipped ? <div className="skipped-summary"><span>– Skipped for this workout</span><button className="outline-button" onClick={() => { const change = toggleSessionSkip(session, exercise, entries, cardio); commit(change.session) }}>Undo skip</button></div> : completed && editing !== exercise.name && !completedDetails[exercise.name] ? <div className="completed-summary"><div><strong>✓ Log confirmed</strong><small>Today · In progress</small><ResultTable sets={session.entries[exercise.name] || []} cardio={cardioType ? session.cardio?.[exercise.name] : undefined}/>{session.notes?.[exercise.name] && <p>{session.notes[exercise.name]}</p>}</div><div className="completed-actions"><button className="outline-button" onClick={() => setEditing(exercise.name)}>Edit log</button><button className="text-button" onClick={() => setCompletedDetails(current => ({ ...current, [exercise.name]: true }))}>Setup &amp; history</button></div></div> : <>
+             <div className="setup-note setup-panel"><div className="setup-heading"><strong>📌 Setup</strong>{setupEdit !== exercise.name && <button className="text-button" onClick={() => { setSetupDraft(exercise.note || ''); setSetupEdit(exercise.name) }}>Edit setup</button>}<button className="text-button" onClick={() => onLibrary(exercise)}>Exercise library</button></div>{setupEdit === exercise.name ? <><label className="session-note">Machine setup<textarea rows={5} value={setupDraft} onChange={event => setSetupDraft(event.target.value)} placeholder={'- Seat height\n- Grip and precautions'}/></label><div className="setup-actions"><button className="outline-button" onClick={() => { onSetup(exercise, setupDraft); setSetupEdit(null); focusHeading() }}>Save setup</button><button className="text-button" onClick={() => { setSetupEdit(null); focusHeading() }}><X size={15} aria-hidden="true"/> Cancel</button></div></> : exercise.note ? <SetupText text={exercise.note}/> : <p className="setup-text">No setup notes yet.</p>}</div>
+             <div className="previous"><strong>Recent results</strong>{completed && <div className="recent-result"><time>Today · In progress</time><div><ResultTable sets={session.entries[exercise.name] || []} cardio={cardioType ? session.cardio?.[exercise.name] : undefined}/>{session.notes?.[exercise.name] && <small>{session.notes[exercise.name]}</small>}</div></div>}{previous.length ? previous.map(({ date, exercise: result, identity, ref }) => <div className="recent-result" key={occurrenceKey(ref)}><time>{formatWorkoutDate(date)}</time><div><small>{identity === 'legacy-name' ? 'Older name match · exact variant unknown' : 'Exact exercise variant'}</small><ResultTable sets={result.sets} cardio={result.cardio}/>{result.note && <small>{result.note}</small>}{onOpenHistory && <button className="text-button" data-history-focus={occurrenceKey(ref)} onClick={() => onOpenHistory(ref)}>Open workout</button>}</div></div>) : !completed && <p>No previous record</p>}</div>
+            {completed && editing !== exercise.name ? <div className="result-locked"><strong>✓ Log confirmed</strong><ResultTable sets={session.entries[exercise.name] || []} cardio={cardioType ? cardio : undefined}/>{session.notes?.[exercise.name] && <p>{session.notes[exercise.name]}</p>}<button className="outline-button" onClick={() => setEditing(exercise.name)}>Edit log</button><button className="text-button" onClick={() => setCompletedDetails(current => ({ ...current, [exercise.name]: false }))}>Hide details</button></div> : <>
+            <ResultEditor key={exercise.sessionItemId || exercise.name} sets={entries} cardio={cardioType ? cardio : undefined} note={noteDrafts[exercise.name] ?? session.notes?.[exercise.name] ?? ''}
+              onSets={sets => setDrafts(current => ({ ...current, [exercise.name]: sets }))}
+              onCardio={value => setCardioDrafts(current => ({ ...current, [exercise.name]: value }))}
+              onNote={note => setNoteDrafts(current => ({ ...current, [exercise.name]: note }))}
+              onConfirm={() => {
+                const notes = { ...session.notes, [exercise.name]: noteDrafts[exercise.name] ?? session.notes?.[exercise.name] ?? '' }
+                if (cardioType) commit({ ...session, skipped: session.skipped.filter(item => item !== exercise.name), notes, cardio: { ...session.cardio, [exercise.name]: { ...cardio, done: true } } })
+                else commit({ ...session, skipped: session.skipped.filter(item => item !== exercise.name), notes, entries: { ...session.entries, [exercise.name]: entries.map(set => ({ ...set, done: true })) } })
+                setDrafts(current => { const next = { ...current }; delete next[exercise.name]; return next })
+                setCardioDrafts(current => { const next = { ...current }; delete next[exercise.name]; return next })
+                setNoteDrafts(current => { const next = { ...current }; delete next[exercise.name]; return next }); setEditing(null); setError(''); focusHeading()
+              }}
+               onCancel={editing === exercise.name ? () => { setDrafts(current => { const next = { ...current }; delete next[exercise.name]; return next }); setCardioDrafts(current => { const next = { ...current }; delete next[exercise.name]; return next }); setNoteDrafts(current => { const next = { ...current }; delete next[exercise.name]; return next }); setEditing(null); focusHeading() } : undefined}/></>}
+
             {cycle && <div className="cycle-choice"><label>Exercise cycle · {cycle.name}<ChoiceSelect label={`Exercise cycle · ${cycle.name}`} value={exercise.id} onChange={value => swap(exercise, library.find(item => item.id === value), cycle)}>{cycle.options.map(id => { const variant = library.find(item => item.id === id); return <option key={id} value={id} disabled={!variant || (id !== exercise.id && session.exercises.some(item => item.name === variant.name))}>{variant?.name || 'Unavailable variant'}</option> })}</ChoiceSelect></label><p>Choose a cycle variant for today. Completing it counts toward this cycle when the workout is saved.</p></div>}
             <button className="text-button replace-exercise" onClick={() => setPicker('replace')}>Replace for this workout</button>
+            {plannedCycle && planned?.exerciseId && <button className="text-button" onClick={() => swap(exercise, library.find(item => item.id === planned.exerciseId), plannedCycle, true)}>Restore planned cycle · {planned.name}</button>}
             {picker === 'replace' && <ExercisePicker exercises={library.filter(item => item.name !== exercise.name)} onClose={() => setPicker(null)} onChoose={async id => { await swap(exercise, library.find(item => item.id === id)); setPicker(null) }}/>}
-            <div className="setup-note setup-panel"><div className="setup-heading"><strong>📌 Setup</strong>{setupEdit !== exercise.name && <button className="text-button" onClick={() => { setSetupDraft(exercise.note || ''); setSetupEdit(exercise.name) }}>Edit setup</button>}</div>{setupEdit === exercise.name ? <><label className="session-note">Machine setup<textarea rows={5} value={setupDraft} onChange={event => setSetupDraft(event.target.value)} placeholder={'- Seat height\n- Grip and precautions'}/></label><div className="setup-actions"><button className="outline-button" onClick={() => { onSetup(exercise, setupDraft); setSetupEdit(null) }}>Save setup</button><button className="text-button" onClick={() => setSetupEdit(null)}><X size={15} aria-hidden="true"/> Cancel</button></div></> : exercise.note ? <SetupText text={exercise.note}/> : <p className="setup-text">No setup notes yet.</p>}</div>
             {exercise.instructions && <p className="exercise-instructions">{exercise.instructions}</p>}
             {exercise.video && <a className="exercise-video" href={exercise.video} target="_blank" rel="noreferrer">Watch reference video ↗</a>}
-            <ExerciseDetails key={exercise.id || exercise.name} exercise={exercise} workouts={workouts}/>
-            <div className="previous"><strong>Recent results</strong>{completed && <div className="recent-result"><time>Today · In progress</time><div><ResultTable sets={session.entries[exercise.name] || []} cardio={cardioType ? session.cardio?.[exercise.name] : undefined}/>{session.notes?.[exercise.name] && <small>{session.notes[exercise.name]}</small>}</div></div>}{previous.length ? previous.map(({ date, exercise: result }, i) => <div className="recent-result" key={`${date}-${i}`}><time>{new Date(date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}</time><div><ResultTable sets={result.sets} cardio={result.cardio}/>{result.note && <small>{result.note}</small>}</div></div>) : !completed && <p>No previous record</p>}</div>
-            {completed && editing !== exercise.name ? <div className="result-locked"><strong>✓ Log saved</strong><ResultTable sets={session.entries[exercise.name] || []} cardio={cardioType ? cardio : undefined}/>{session.notes?.[exercise.name] && <p>{session.notes[exercise.name]}</p>}<button className="outline-button" onClick={() => setEditing(exercise.name)}>Edit log</button><button className="text-button" onClick={() => setCompletedDetails(current => ({ ...current, [exercise.name]: false }))}>Hide details</button></div> : <>
-            {cardioType ? <div className="cardio-fields">{([['duration', 'Duration (min)'], ['speed', 'Speed (km/h)'], ['incline', 'Incline (degrees)']] as const).map(([field, label]) => <label key={field}>{label}<input type="number" min="0" step="any" value={cardio[field]} onChange={event => updateCardio(exercise.name, { [field]: event.target.value, done: false })}/></label>)}</div> : <>
-              <div className="weight-stepper"><span>Weight (kg)</span><button aria-label="Decrease weight by 2.5 kilograms" onClick={() => updateWeight(exercise.name, String(Math.max(0, (Number(entries[0].weight) || 0) - 2.5)))}>−</button><input aria-label="Weight in kilograms" type="number" min="0" step="any" value={entries[0].weight} onChange={event => updateWeight(exercise.name, event.target.value)}/><button aria-label="Increase weight by 2.5 kilograms" onClick={() => updateWeight(exercise.name, String((Number(entries[0].weight) || 0) + 2.5))}>+</button></div>
-              {entries.some(set => set.weight !== entries[0].weight) && <p className="entry-hint">Different set weights are recorded below. Changing the shared weight replaces them.</p>}
-              <div className="rep-patterns"><span>Reps</span>{[[12,10,8],[15,12,10],[15,15,15],[10,10,8]].map(pattern => <button className="outline-button" key={pattern.join('/')} onClick={() => setDrafts(current => ({ ...current, [exercise.name]: entries.map((entry, i) => ({ ...entry, reps: String(pattern[i] ?? ''), done: false })) }))}>{pattern.join(' / ')}</button>)}</div>
-              <DetailView className="custom-sets" title="Custom reps or different set weights">{entries.map((entry, i) => <div className="set-row three-columns" key={i}><span>Set {i + 1}</span><input aria-label={`Set ${i + 1} weight in kilograms`} type="number" min="0" step="any" value={entry.weight} onChange={event => updateSet(exercise.name, i, 'weight', event.target.value)}/><input aria-label={`Set ${i + 1} reps`} type="number" min="0" step="1" value={entry.reps} onChange={event => updateSet(exercise.name, i, 'reps', event.target.value)}/></div>)}</DetailView>
-              <p className="rep-summary">{entries.slice(0, 3).map(set => set.reps || '–').join(' / ')}</p>
-            </>}
-            {entries.length > 3 && !cardioType && <button className="text-button" onClick={async () => { if (await confirmAction('Discard extra sets from this older in-progress workout?')) setDrafts(current => ({ ...current, [exercise.name]: entries.slice(0, 3).map(set => ({ ...set, done: false })) })) }}>Remove extra sets from older workout</button>}
-            <label className="session-note">Note <span>Optional</span><textarea placeholder="How did it feel?" value={noteDrafts[exercise.name] ?? session.notes?.[exercise.name] ?? ''} onChange={event => setNoteDrafts(current => ({ ...current, [exercise.name]: event.target.value }))}/></label>
-            <button className="primary confirm-result" aria-label="Save exercise log" onClick={() => {
-              if (cardioType) {
-                if (!cardio.duration || !Number.isFinite(Number(cardio.duration)) || Number(cardio.duration) < 0 || [cardio.speed, cardio.incline].some(value => value !== '' && (!Number.isFinite(Number(value)) || Number(value) < 0))) { setError('Enter a valid duration and nonnegative cardio values.'); return }
-                if (!commit({ ...session, skipped: session.skipped.filter(item => item !== exercise.name), notes: { ...session.notes, [exercise.name]: noteDrafts[exercise.name] ?? session.notes?.[exercise.name] ?? '' }, cardio: { ...session.cardio, [exercise.name]: { ...cardio, done: true } } })) return
-                setCardioDrafts(current => { const next = { ...current }; delete next[exercise.name]; return next })
-              } else {
-                if (entries.length !== 3 || entries.some(set => set.reps === '' || !Number.isInteger(Number(set.reps)) || Number(set.reps) < 0 || (set.weight !== '' && (!Number.isFinite(Number(set.weight)) || Number(set.weight) < 0)))) { setError('Enter reps for all three sets. Weight can be left blank for bodyweight.'); return }
-                if (!commit({ ...session, skipped: session.skipped.filter(item => item !== exercise.name), notes: { ...session.notes, [exercise.name]: noteDrafts[exercise.name] ?? session.notes?.[exercise.name] ?? '' }, entries: { ...session.entries, [exercise.name]: entries.map(set => ({ ...set, done: true })) } })) return
-                setDrafts(current => { const next = { ...current }; delete next[exercise.name]; return next })
-              }
-              setNoteDrafts(current => { const next = { ...current }; delete next[exercise.name]; return next }); setEditing(null); setError('')
-            }}><Check size={18}/> Save log</button>{editing === exercise.name && <button className="text-button" onClick={() => { setDrafts(current => { const next = { ...current }; delete next[exercise.name]; return next }); setCardioDrafts(current => { const next = { ...current }; delete next[exercise.name]; return next }); setNoteDrafts(current => { const next = { ...current }; delete next[exercise.name]; return next }); setEditing(null) }}><X size={15} aria-hidden="true"/> Cancel edit</button>}</>}
-            <div className="exercise-navigation"><button className="outline-button" onClick={async () => { if (completed && !await confirmAction('Skip this exercise and remove its saved result and note?')) return; if (!skipped && (setupEdit || drafts[exercise.name] || cardioDrafts[exercise.name] || noteDrafts[exercise.name] !== undefined) && !await confirmAction('Discard unconfirmed edits and skip this exercise?')) return; const change = toggleSessionSkip(session, exercise, entries, cardio); if (completed) { const notes = { ...change.session.notes }; delete notes[exercise.name]; change.session.notes = notes } if (commit(change.session)) { setDrafts(current => { const next = { ...current }; delete next[exercise.name]; return next }); setCardioDrafts(current => { const next = { ...current }; delete next[exercise.name]; return next }); setNoteDrafts(current => { const next = { ...current }; delete next[exercise.name]; return next }); setEditing(null); if (change.next) { setSetupEdit(null); setExpanded(change.next); setError('') } } }}>{skipped ? 'Undo skip' : 'Skip exercise'}</button></div>
+             <button className="exercise-context-toggle" type="button" aria-haspopup="dialog" onClick={() => onLibrary(exercise)}>Exercise details and history <span aria-hidden="true">›</span></button>
+            <div className="exercise-navigation"><button className="outline-button" onClick={async () => { if (completed && !await confirmAction('Skip this exercise and remove its confirmed result and note?', 'Skip and remove result', 'Keep result')) return; if (!skipped && draftNames.includes(exercise.name) && !await confirmAction('Discard unconfirmed edits and skip this exercise?', 'Discard and skip', 'Keep editing')) return; const change = toggleSessionSkip(session, exercise, entries, cardio); if (completed) { const notes = { ...change.session.notes }; delete notes[exercise.name]; change.session.notes = notes } if (commit(change.session)) { setDrafts(current => { const next = { ...current }; delete next[exercise.name]; return next }); setCardioDrafts(current => { const next = { ...current }; delete next[exercise.name]; return next }); setNoteDrafts(current => { const next = { ...current }; delete next[exercise.name]; return next }); setEditing(null); if (change.next) { setSetupEdit(null); setExpanded(change.next); setError(''); focusHeading() } } }}>{skipped ? 'Undo skip' : 'Skip exercise'}</button></div>
           </>}</div>}
         </div>
       })}</div>
       <button className="outline-button add-workout-button" onClick={() => setPicker('add')}><Plus size={16}/> Add exercise</button>
+      {!library.length && <button className="text-button" onClick={() => onLibrary({ name: '', equipment: '', sets: '' })}>Create an exercise</button>}
       {picker === 'add' && <ExercisePicker exercises={library.filter(item => !session.exercises.some(existing => existing.name === item.name))} onClose={() => setPicker(null)} onChoose={add}/>}
     </section></div>
   </>

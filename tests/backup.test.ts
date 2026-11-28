@@ -46,6 +46,18 @@ test('valid Unicode workspace contents round-trip through individual and full ba
   }
 })
 
+test('workout byte limits count three-byte characters and surrogate pairs at the exact boundary', () => {
+  for (const character of ['漢', '😀']) {
+    const overhead = utf8Bytes(JSON.stringify({ ...valid, warmupItems: [''] }))
+    const remaining = WORKSPACE_LIMIT - overhead, width = utf8Bytes(character)
+    const text = character.repeat(Math.floor(remaining / width)) + 'x'.repeat(remaining % width)
+    const atLimit = JSON.stringify({ ...valid, warmupItems: [text] })
+    assert.equal(utf8Bytes(atLimit), WORKSPACE_LIMIT)
+    assert.equal(parseBackup(atLimit).warmupItems[0], text)
+    assert.throws(() => parseBackup(JSON.stringify({ ...valid, warmupItems: [text + 'x'] })), /too large/i)
+  }
+})
+
 test('valid older backup is accepted', () => { assert.deepEqual(parseBackup(JSON.stringify(valid)), valid) })
 test('invalid nested workout data is rejected', () => { assert.throws(() => parseBackup(JSON.stringify({ ...valid, data: { ...valid.data, workouts: [{ day: 'Push', date: 'bad', exercises: [] }] } }))) })
 test('invalid exercise links are rejected', () => { assert.throws(() => parseBackup(JSON.stringify({ ...valid, library: [{ name: 'Press', equipment: '', sets: '', video: 'javascript:alert(1)' }] }))) })

@@ -111,6 +111,22 @@
 .auth-page button.auth-switch{width:100%;margin:16px 0 0}
 .icon-close{display:inline-grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:1px solid #58605b;border-radius:9px;background:#292d2a;color:#eef1ee}
 .icon-close:hover{border-color:var(--accent,#d1d5d2)}
+
+/* The modal itself is bounded; only the content region consumes remaining space. */
+.choice-dialog[open],.detail-dialog[open]{display:flex;flex-direction:column}
+.choice-dialog>header,.detail-dialog>header,.choice-search{flex:none}
+.choice-dialog h2,.detail-dialog h2{min-width:0;overflow-wrap:anywhere}
+.choice-list,.detail-dialog-body{flex:0 1 auto;min-height:0;max-height:none;overscroll-behavior:contain}
+.choice-pagination{flex:none;padding:8px 14px 12px;border-top:1px solid #444b46}
+.choice-pagination p{margin:0 0 8px;color:#c5cec7;font-size:12px;overflow-wrap:anywhere}
+.choice-pagination>div{display:flex;flex-wrap:wrap;gap:8px}
+.choice-pagination button{flex:1;min-height:44px;white-space:normal}
+.choice-list button span:first-child{min-width:0;overflow-wrap:anywhere}
+.choice-pagination p:focus-visible{outline:2px solid var(--accent,#d1d5d2);outline-offset:2px}
+.app-dialog{max-height:85dvh;overflow:auto}
+.app-dialog button{min-height:44px}
+.app-dialog>.dialog-actions>button{min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.choice-dialog :is(button,input,textarea,a):focus-visible,.detail-dialog :is(button,input,textarea,a):focus-visible,.app-dialog :is(button,input,textarea,a):focus-visible{outline:2px solid var(--accent,#d1d5d2);outline-offset:2px}
 .app-shell button.danger-action{display:inline-flex;align-items:center;justify-content:center;gap:6px;border-color:#926062;color:#f1cccc}
 .app-shell button.chart-point,.app-shell a.exercise-video,.app-shell a.context-reference,.app-shell .library-detail>a{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:8px 12px;border:1px solid #58605b;border-radius:8px;background:#292d2a;color:#eef1ee;text-decoration:none;font-size:12px;font-weight:600}
 .app-shell button.chart-point:hover,.app-shell a.exercise-video:hover,.app-shell a.context-reference:hover,.app-shell .library-detail>a:hover{border-color:var(--accent,#d1d5d2)}

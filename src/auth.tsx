@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
-import { createClient, type Session } from '@supabase/supabase-js'
+import type { Session } from '@supabase/supabase-js'
 import { DEFAULT_AVATAR } from './app/avatars'
 import ring from './assets/brand/ring.svg'
+import { createWorkoutClient } from './workout/online'
 
 function AuthBrand() {
   return <div className="auth-identity"><div className="auth-brand"><span className="brand-mark"><span/></span> the one ring</div><img src={ring} alt="" className="auth-ring-art"/></div>
@@ -15,7 +16,7 @@ function createConfiguredClient() {
   try {
     const parsed = new URL(url)
     if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.pathname !== '/' || parsed.search || parsed.hash) return null
-    return createClient(url, key)
+    return createWorkoutClient(url, key)
   } catch {
     return null
   }

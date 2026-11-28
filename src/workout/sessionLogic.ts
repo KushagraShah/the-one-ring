@@ -1,6 +1,12 @@
 import type { Exercise } from './ExerciseLibrary'
 import type { CardioEntry, Session, SetEntry, Workout, WorkoutExercise } from './WorkoutSession'
 import type { Rotation } from './rotations'
+import { workoutHistory, type OccurrenceRef } from './historySelectors'
+import { legacyResultEligible, resultConfirmed } from './resultRules'
+import { isAsOf } from './workoutDates'
+
+type RecentResult = { date: string; exercise: WorkoutExercise; identity: 'exact-id' | 'legacy-name'; ref: OccurrenceRef }
+const recentCache = new WeakMap<Workout[], Map<string, { from: number; until: number; results: RecentResult[] }>>()
 
 export function adjacentExercise(session: Session, name: string, offset: number): string | null {
   const index = session.exercises.findIndex(exercise => exercise.name === name)
@@ -31,23 +37,35 @@ export function toggleSessionSkip(session: Session, exercise: Exercise, sets: Se
 
 export function exerciseComplete(session: Session, exercise: Exercise): boolean {
   if (exercise.kind === 'cardio' || (!exercise.kind && /treadmill/i.test(exercise.name))) return Boolean(session.cardio?.[exercise.name]?.done)
-  const sets = session.entries[exercise.name] || []
-  return sets.length === 3 && sets.every(set => set.done)
+  return resultConfirmed(session.entries[exercise.name] || [])
 }
 
 export function sessionAccountedFor(session: Session): boolean {
   return session.exercises.length > 0 && session.exercises.every(exercise => session.skipped.includes(exercise.name) || exerciseComplete(session, exercise))
 }
 
-export function recentPerformances(workouts: Workout[], target: Exercise, limit = Infinity, exact = false): { date: string; exercise: WorkoutExercise }[] {
-  const results: { date: string; exercise: WorkoutExercise }[] = []
-  if (limit <= 0) return results
-  for (const workout of [...workouts].sort((a, b) => b.date.localeCompare(a.date))) for (const exercise of workout.exercises) {
-    if ((exercise.exerciseId && target.id ? exercise.exerciseId === target.id : exact && (exercise.exerciseId || target.id) ? false : exercise.name === target.name) &&
-        (exercise.sets.length > 0 || exercise.cardio?.done)) {
-      results.push({ date: workout.date, exercise })
-      if (results.length >= limit) return results
+export function recentPerformances(workouts: Workout[], target: Exercise, limit = Infinity, exact = false, now = new Date()): RecentResult[] {
+  if (limit <= 0) return []
+  const time = now.getTime()
+  if (!Number.isFinite(time)) throw new RangeError('Invalid observation date')
+  let entries = recentCache.get(workouts)
+  if (!entries) { entries = new Map(); recentCache.set(workouts, entries) }
+  const key = JSON.stringify([target.id || null, target.name, exact])
+  let cached = entries.get(key)
+  if (!cached || time < cached.from || time >= cached.until) {
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime()
+    let until = midnight
+    const results: RecentResult[] = []
+    for (const record of workoutHistory.raw(workouts)) {
+      const result = record.exercise
+      if (result.skipped || !legacyResultEligible(result)) continue
+      const identity = result.exerciseId && target.id ? (result.exerciseId === target.id ? 'exact-id' : null) : !exact && result.name === target.name ? 'legacy-name' : null
+      if (!identity) continue
+      if (isAsOf(record.date, now)) results.push({ date: record.workout.date, exercise: result, identity, ref: record.ref })
+      else if (record.date.precision === 'instant' && record.date.order > time) until = Math.min(until, record.date.order)
     }
+    cached = { from: time, until, results }
+    entries.set(key, cached)
   }
-  return results
+  return cached.results.slice(0, limit)
 }

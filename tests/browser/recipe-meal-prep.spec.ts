@@ -231,7 +231,7 @@ test('plans, sides and preparation dates survive reload and backups; failed save
   await page.getByRole('button', { name: 'Settings', exact: true }).last().click()
   await page.getByRole('button', { name: /Backups/ }).click()
   await page.getByLabel('Restore recipes', { exact: true }).setInputFiles({ name: 'recipes.json', mimeType: 'application/json', buffer: backup })
-  await page.getByRole('button', { name: 'Restore recipes', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Please confirm' }).getByRole('button', { name: 'Restore recipes', exact: true }).click()
   await expect.poll(() => state.data.plan.length).toBe(1)
   await page.getByRole('button', { name: 'Recipes', exact: true }).last().click()
   await nav(page).getByRole('button', { name: 'Plan', exact: true }).click()

@@ -25,9 +25,11 @@ test('different equipment does not share history merely because names match', ()
   assert.equal(previousFor(workouts, { id: 'machine-two', name: 'Old name', equipment: '', sets: '' }), undefined)
 })
 
-test('legacy records without IDs can still be found by their old name', () => {
+test('legacy names remain visible as best-effort history but are not used for exact prefill', () => {
   const legacy = [{ ...workouts[0], exercises: workouts[0].exercises.map(({ exerciseId: _id, ...item }) => item) }]
-  assert.ok(previousFor(legacy, { id: 'machine-one', name: 'Old name', equipment: '', sets: '' }))
+  const target = { id: 'machine-one', name: 'Old name', equipment: '', sets: '' }
+  assert.equal(previousFor(legacy, target), undefined)
+  assert.equal(recentPerformances(legacy, target)[0].identity, 'legacy-name')
 })
 
 test('exact exercise detail excludes ambiguous legacy records and uses corrected dates', () => {
@@ -61,7 +63,9 @@ test('a session is accounted for only when each exercise is completed or skipped
   assert.equal(sessionAccountedFor({ ...session, skipped: ['Run'] }), true)
   assert.equal(sessionAccountedFor({ ...session, cardio: { Run: { duration: '10', speed: '', incline: '', done: true } } }), true)
   assert.equal(sessionAccountedFor({ ...session, exercises: [] }), false)
-  assert.equal(sessionAccountedFor({ ...session, entries: { Press: session.entries.Press.slice(0, 2) }, skipped: ['Run'] }), false)
+  assert.equal(sessionAccountedFor({ ...session, entries: { Press: session.entries.Press.slice(0, 2) }, skipped: ['Run'] }), true)
+  assert.equal(sessionAccountedFor({ ...session, entries: { Press: [] }, skipped: ['Run'] }), false)
+  assert.equal(sessionAccountedFor({ ...session, entries: { Press: [...session.entries.Press, { weight: '20', reps: '8', done: true }, { weight: '20', reps: '8', done: false }] }, skipped: ['Run'] }), false)
 })
 
 test('recent performance keeps exact variant history and notes', () => {
@@ -71,6 +75,18 @@ test('recent performance keeps exact variant history and notes', () => {
   assert.equal(results.length, 2)
   assert.equal(results[1].exercise.note, 'Increase next time')
   assert.equal(recentPerformances(workouts, { ...target, id: 'other-machine' }).length, 0)
+})
+
+test('recent performance excludes future and skipped results and orders actual instants', () => {
+  const target = { id: 'machine-one', name: 'Press', equipment: '', sets: '' }
+  const result = workouts[0].exercises[0]
+  const history = [
+    { ...workouts[0], date: '2999-01-01', exercises: [result] },
+    { ...workouts[0], date: '2025-01-02T01:00:00+05:00', exercises: [result] },
+    { ...workouts[0], date: '2025-01-01T23:00:00Z', exercises: [result] },
+    { ...workouts[0], date: '2025-01-03', exercises: [{ ...result, skipped: true }] },
+  ]
+  assert.deepEqual(recentPerformances(history, target).map(item => item.date), ['2025-01-01T23:00:00Z', '2025-01-02T01:00:00+05:00'])
 })
 
 test('limited recent results keep the same order and legacy matching as full history', () => {

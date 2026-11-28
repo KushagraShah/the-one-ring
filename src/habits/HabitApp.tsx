@@ -49,6 +49,7 @@ function download(data: unknown, scope: string) {
 
 export const HabitApp = forwardRef<HabitHandle, Props>(function HabitApp({ identity, view, onStatus }, ref) {
   const confirmAction = useScopedConfirm()
+  const restoreInput = useRef<HTMLInputElement>(null)
   const today = localDate()
   const [data, setData] = useState<HabitData | null>(() => identity.demo ? demoHabitData() : null)
   const dataRef = useRef(data)
@@ -389,6 +390,6 @@ export const HabitApp = forwardRef<HabitHandle, Props>(function HabitApp({ ident
         </>}
       </>}
     </div>
-    <div hidden={view !== 'settings'}>{data && <div className="settings-card backup-card"><h3>Habit backup</h3><p>Export or restore habits only. Workout data is not replaced.</p><div className="settings-actions"><button className="outline-button" onClick={exportData}><ArrowDownToLine size={16} aria-hidden="true"/> Export habits</button><label className="outline-button file-button"><RotateCcw size={16} aria-hidden="true"/> Restore habits<input type="file" accept="application/json,.json" onChange={event => { void restore(event.target.files?.[0]); event.target.value = '' }}/></label></div></div>}</div>
+    <div hidden={view !== 'settings'}>{data && <div className="settings-card backup-card"><h3>Habit backup</h3><p>Export or restore habits only. Workout data is not replaced.</p><div className="settings-actions"><button className="outline-button" onClick={exportData}><ArrowDownToLine size={16} aria-hidden="true"/> Export habits</button><button type="button" className="outline-button file-button" onClick={() => restoreInput.current?.click()}><RotateCcw size={16} aria-hidden="true"/> Restore habits</button><input ref={restoreInput} hidden aria-label="Restore habits" type="file" accept="application/json,.json" onChange={event => { void restore(event.target.files?.[0]); event.target.value = '' }}/></div></div>}</div>
   </>
 })

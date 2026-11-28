@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { WorkoutSession } from '../src/workout/WorkoutSession'
 import { RoutineBuilder } from '../src/workout/RoutineBuilder'
 import { ExerciseLibrary } from '../src/workout/ExerciseLibrary'
+import { Activity } from '../src/workout/Activity'
 
 const exercise = { id: 'one', name: 'Press', equipment: 'Machine', sets: '', note: '- Seat 4\n- Grip' }
 const other = { id: 'two', name: 'Row', equipment: '', sets: '' }
@@ -62,4 +63,23 @@ test('exercise library exposes search, tags and reversible archive', () => {
   assert.match(html, /Chest/)
   assert.match(html, /Show archived/)
   assert.match(html, /Archiving/)
+})
+
+test('receipt review selects the requested workout rather than the first record', () => {
+  const workouts = [
+    { id: 'newer', day: 'Newer workout', date: '2026-01-03', exercises: [] },
+    { id: 'receipt', day: 'Receipt workout', date: '2026-01-02', exercises: [] },
+  ]
+  const html = renderToStaticMarkup(React.createElement(Activity, { workouts, library: [], cycleHistory: [], openWorkoutId: 'receipt', onSave: noop, onSaveWorkout: noop }))
+  assert.match(html, /<h1\b[^>]*>Receipt workout<\/h1>/)
+  assert.doesNotMatch(html, /<h1\b[^>]*>Newer workout<\/h1>/)
+})
+
+test('shared weight convenience has no separate untracked input', () => {
+  const html = renderToStaticMarkup(React.createElement(WorkoutSession, {
+    session: { day: 'Push', exercises: [exercise], entries: { Press: [{ weight: '42', reps: '8', done: false }] }, skipped: [], warmups: [] }, workouts: [], library: [exercise], rotations: [],
+    onChange: noop, onFinish: noop, onBack: noop, onCancel: noop, onDirty: noop, onSetup: noop,
+  }))
+  assert.match(html, /Apply first set weight to all/)
+  assert.doesNotMatch(html, /Weight for all sets \(kg\)/)
 })

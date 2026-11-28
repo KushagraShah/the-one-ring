@@ -17,14 +17,21 @@ export function plannedRotation(group: Rotation, _mode?: 'primary' | 'complement
   return remainingRotationOptions(group)[0] || group.options[0]
 }
 
+/** Name-only legacy references may resolve only when the library makes them unambiguous. */
+export function resolveExerciseId(exercise: Exercise, library: Exercise[]): string | undefined {
+  if (exercise.id) return exercise.id
+  const matches = library.filter(item => item.name === exercise.name)
+  return matches.length === 1 ? matches[0].id : undefined
+}
+
 export function planExercises(dayName: string, exercises: Exercise[], library: Exercise[], rotations: Rotation[]): Exercise[] {
   return exercises.map(exercise => {
-    const original = { ...exercise, id: exercise.id || library.find(item => item.name === exercise.name)?.id }
+    const original = { ...exercise, id: resolveExerciseId(exercise, library) }
     const group = rotations.find(item => rotationDays(item).includes(dayName) && original.id && item.options.includes(original.id))
     if (!group) return original
     const chosen = library.find(item => item.id === plannedRotation(group))
     if (!chosen) return original
-    return { ...chosen, rotationGroupId: group.id, rotationMode: 'primary' }
+    return { ...chosen, sets: original.sets, routineSlotId: original.routineSlotId, alternatives: original.alternatives, rotationGroupId: group.id, rotationMode: 'primary' }
   })
 }
 

@@ -1,32 +1,90 @@
 import { ChoiceSelect } from '../ChoiceSelect'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { Workout } from './WorkoutSession'
 import { InfoTip } from '../InfoTip'
+import { formatWorkoutDate } from './workoutDates'
+import { inInsightPeriod, useInsightNow } from './insightPeriods'
+import { legacyResultEligible } from './resultRules'
+import { workoutHistory, occurrenceKey, type HistoryRecord, type OccurrenceRef, type createHistorySelectors } from './historySelectors'
+import { EvidenceView } from './InsightRecords'
+import { RecordedEvidence } from './WorkoutReview'
 
-const dayKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
-export function workoutInsights(workouts: Workout[], days: number, now = new Date(), offset = 0) {
-  const start = days === Infinity ? new Date(-8640000000000000) : new Date(now.getFullYear(), now.getMonth(), now.getDate() - days + 1 - offset)
-  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1 - offset)
-  const sessions = workouts.filter(workout => { const date = new Date(workout.date); return date >= start && date < end && workout.exercises.some(exercise => !exercise.skipped && (exercise.sets.length > 0 || exercise.cardio?.done)) })
-  const dates = new Set(sessions.map(workout => dayKey(new Date(workout.date))))
-  const weeks = new Set(sessions.map(workout => { const date = new Date(workout.date); date.setDate(date.getDate() - (date.getDay() + 6) % 7); return dayKey(date) }))
-  const counts = new Map<string, number>()
-  for (const workout of sessions) for (const item of workout.exercises) {
-    if (item.skipped || !(item.sets.length > 0 || item.cardio?.done)) continue
-    const key = item.exerciseId || `legacy:${item.name}`
-    counts.set(key, (counts.get(key) || 0) + 1)
-  }
-  const dayCounts = new Map<string, number>()
-  for (const workout of sessions) dayCounts.set(workout.day, (dayCounts.get(workout.day) || 0) + 1)
-  return { sessions: sessions.length, days: dates.size, weeks: weeks.size, exercises: counts.size, results: [...counts.values()].reduce((sum, count) => sum + count, 0), dayCounts: [...dayCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])) }
+export type ActivityMetric = 'sessions' | 'days' | 'weeks' | 'results' | 'exercises'
+const metricLabels: Record<ActivityMetric, string> = { sessions: 'workouts', days: 'training dates', weeks: 'active weeks', results: 'recorded results', exercises: 'distinct variants and older names' }
+const metrics = Object.keys(metricLabels) as ActivityMetric[]
+function weekKey(record: HistoryRecord) {
+  const parsed = record.date
+  if (parsed.precision === 'invalid') return ''
+  const [year, month, day] = parsed.day.split('-').map(Number)
+  const date = new Date(year, month - 1, day, 12)
+  date.setDate(date.getDate() - (date.getDay() + 6) % 7)
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
-export function Insights({ workouts }: { workouts: Workout[] }) {
+function activityGroupKey(record: HistoryRecord, metric: ActivityMetric) {
+  const { exercise, date, ref } = record
+  return metric === 'sessions' ? ref.workoutKey : metric === 'days' ? date.precision === 'invalid' ? '' : date.day : metric === 'weeks' ? weekKey(record) : metric === 'exercises' ? exercise.exerciseId ? `id:${exercise.exerciseId}` : `legacy:${exercise.name}` : occurrenceKey(ref)
+}
+
+/** Group the exact eligible records by the unit counted by each aggregate. */
+export function activityGroups(records: HistoryRecord[], metric: ActivityMetric) {
+  const groups = new Map<string, { key: string; label: string; records: HistoryRecord[] }>()
+  for (const record of records) {
+    const { workout, exercise, date } = record
+    const key = activityGroupKey(record, metric)
+    const day = date.precision === 'invalid' ? workout.date : date.day
+    const group = groups.get(key) || { key, label: metric === 'sessions' ? `${day} · ${workout.day}` : metric === 'days' ? day : metric === 'weeks' ? `Week beginning ${key}` : metric === 'exercises' ? `${exercise.name}${exercise.equipmentSnapshot ? ` · ${exercise.equipmentSnapshot}` : ''} · ${exercise.exerciseId ? 'exact variant' : 'older name-only records; exact variant unknown'}` : `${day} · ${exercise.name}`, records: [] }
+    group.records.push(record)
+    groups.set(key, group)
+  }
+  return [...groups.values()]
+}
+
+function summarize(records: HistoryRecord[]) {
+  const dayCounts = new Map<string, number>()
+  const sessions = new Set<string>(), days = new Set<string>(), weeks = new Set<string>(), exercises = new Set<string>()
+  for (const record of records) {
+    const session = activityGroupKey(record, 'sessions')
+    if (!sessions.has(session)) dayCounts.set(record.workout.day, (dayCounts.get(record.workout.day) || 0) + 1)
+    sessions.add(session); days.add(activityGroupKey(record, 'days')); weeks.add(activityGroupKey(record, 'weeks')); exercises.add(activityGroupKey(record, 'exercises'))
+  }
+  return { sessions: sessions.size, days: days.size, weeks: weeks.size, exercises: exercises.size, results: records.length, dayCounts: [...dayCounts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])) }
+}
+
+export function workoutInsights(workouts: Workout[], days: number, now = new Date(), offset = 0) {
+  return summarize(workoutHistory.derived(workouts, now, legacyResultEligible).filter(record => inInsightPeriod(record.workout.date, days, now, offset)))
+}
+
+function Contributors({ records, onOpen }: { records: HistoryRecord[]; onOpen: (ref: OccurrenceRef) => void }) {
+  const [page, setPage] = useState(0)
+  const pages = Math.max(1, Math.ceil(records.length / 10))
+  const current = Math.min(page, pages - 1)
+  return <><p>{records.length} contributing {records.length === 1 ? 'result' : 'results'}</p>{records.slice(current * 10, (current + 1) * 10).map(record => <div className="review-exercise" key={occurrenceKey(record.ref)}><button className="text-button" data-occurrence={occurrenceKey(record.ref)} data-history-focus={occurrenceKey(record.ref)} onClick={() => onOpen(record.ref)}>{formatWorkoutDate(record.workout.date)} · {record.workout.day} · {record.exercise.name}</button><RecordedEvidence exercise={record.exercise}/></div>)}{pages > 1 && <div><button disabled={current === 0} onClick={() => setPage(current - 1)}>Previous results</button> Page {current + 1} of {pages} <button disabled={current === pages - 1} onClick={() => setPage(current + 1)}>Next results</button></div>}</>
+}
+
+function Evidence({ title, records, metric, onOpen, paused }: { title: string; paused?: boolean; records: HistoryRecord[]; metric: ActivityMetric; onOpen: (ref: OccurrenceRef) => void }) {
+  const [page, setPage] = useState(0)
+  const groups = useMemo(() => activityGroups(records, metric), [records, metric])
+  const pages = Math.max(1, Math.ceil(groups.length / 10))
+  const current = Math.min(page, pages - 1)
+  return <EvidenceView title={title} paused={paused}><p>{groups.length} {metricLabels[metric]} · {records.length} contributing results</p>{!groups.length && <p>No contributing records in this period.</p>}{groups.slice(current * 10, (current + 1) * 10).map(group => <section key={group.key}><h3>{group.label}</h3><Contributors records={group.records} onOpen={onOpen}/></section>)}{pages > 1 && <div><button disabled={current === 0} onClick={() => setPage(current - 1)}>Previous groups</button> Page {current + 1} of {pages} <button disabled={current === pages - 1} onClick={() => setPage(current + 1)}>Next groups</button></div>}</EvidenceView>
+}
+
+export function Insights({ workouts, history = workoutHistory, onOpen, paused }: { workouts: Workout[]; paused?: boolean; history?: ReturnType<typeof createHistorySelectors>; onOpen?: (ref: OccurrenceRef, days: number, offset?: number) => void }) {
   const [days, setDays] = useState(Infinity)
-  const result = workoutInsights(workouts, days)
-  const previous = days === Infinity ? null : workoutInsights(workouts, days, new Date(), days)
-  return <section className="workout-insights"><div className="workout-insights-header"><div><div className="context-label">YOUR ACTIVITY</div><h2>Activity insights <InfoTip label="About activity insights">Counts use local calendar days, including today. Workouts need at least one recorded result, including older two-set records. Active weeks run Monday–Sunday. Skips and future workouts are excluded. Day names are saved labels.</InfoTip></h2></div></div>
-    {result.sessions ? <><div className="insight-summary"><div><strong>{result.sessions}</strong><span>workouts</span></div><div><strong>{result.weeks}</strong><span>active weeks</span></div><div><strong>{result.exercises}</strong><span>exercises</span></div></div>{previous && <p className="insights-comparison">Previous {days} days: {previous.sessions} workouts</p>}<div className="insights-days"><strong>Workout days</strong>{result.dayCounts.map(([name, count]) => <span key={name}>{name}: {count}</span>)}</div></> : <p className="context-empty">No recorded results in this period.</p>}
-    <label className="insights-period insights-period-bottom"><span>Period</span><ChoiceSelect label="Period" value={String(days)} onChange={value => setDays(Number(value))}><option value="Infinity">All time</option><option value="28">Last 28 days</option><option value="90">Last 90 days</option><option value="365">Last year</option></ChoiceSelect></label>
+  const [labelPage, setLabelPage] = useState(0)
+  const now = useInsightNow()
+  const eligible = useMemo(() => history.derived(workouts, now, legacyResultEligible), [history, workouts, now])
+  const evidence = useMemo(() => eligible.filter(record => inInsightPeriod(record.workout.date, days, now)), [eligible, days, now])
+  const priorEvidence = useMemo(() => days === Infinity ? [] : eligible.filter(record => inInsightPeriod(record.workout.date, days, now, days)), [eligible, days, now])
+  const result = useMemo(() => summarize(evidence), [evidence])
+  const previous = useMemo(() => days === Infinity ? null : summarize(priorEvidence), [days, priorEvidence])
+  const labelPages = Math.max(1, Math.ceil(result.dayCounts.length / 20))
+  const currentLabelPage = Math.min(labelPage, labelPages - 1)
+  return <section className="workout-insights"><div className="workout-insights-header"><div><div className="context-label">YOUR ACTIVITY</div><h2>Activity insights <InfoTip label="About activity insights">Counts use local calendar days, including today. Workouts need at least one recorded result, including older two-set records. Active weeks run Monday–Sunday. Skips, unfinished results, invalid dates and future workouts are excluded. Day names are saved labels. Older names do not establish exact variant identity.</InfoTip></h2></div></div>
+    <div className="insight-summary">{metrics.map(metric => <div key={metric}><strong>{result[metric]}</strong><span>{metricLabels[metric]}</span>{onOpen && <Evidence title={`Current period: ${metricLabels[metric]}`} metric={metric} paused={paused} records={evidence} onOpen={ref => onOpen(ref, days)}/>}</div>)}</div>
+    {result.sessions ? <div className="insights-days"><strong>Saved day labels</strong>{result.dayCounts.slice(currentLabelPage * 20, (currentLabelPage + 1) * 20).map(([name, count]) => <div key={name}>{name || 'Unnamed'}: {count}{onOpen && <Evidence paused={paused} title={`${name || 'Unnamed'} workouts`} metric="sessions" records={evidence.filter(record => record.workout.day === name)} onOpen={ref => onOpen(ref, days)}/>}</div>)}{labelPages > 1 && <div><button type="button" disabled={currentLabelPage === 0} onClick={() => setLabelPage(currentLabelPage - 1)}>Previous labels</button> <span>Page {currentLabelPage + 1} of {labelPages}</span> <button type="button" disabled={currentLabelPage === labelPages - 1} onClick={() => setLabelPage(currentLabelPage + 1)}>Next labels</button></div>}</div> : <p className="context-empty">No recorded results in this period.</p>}
+    {previous && <div className="insights-comparison"><h3>Previous {days} days</h3>{metrics.map(metric => <div key={metric}>{previous[metric]} {metricLabels[metric]}{onOpen && <Evidence title={`Previous ${days} days: ${metricLabels[metric]}`} metric={metric} paused={paused} records={priorEvidence} onOpen={ref => onOpen(ref, days, days)}/>}</div>)}</div>}
+    <label className="insights-period insights-period-bottom"><span>Period</span><ChoiceSelect label="Period" value={String(days)} onChange={value => { setDays(Number(value)); setLabelPage(0) }}><option value="Infinity">All time</option><option value="28">Last 28 days</option><option value="90">Last 90 days</option><option value="365">Last 365 days</option></ChoiceSelect></label>
   </section>
 }

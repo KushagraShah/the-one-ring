@@ -1,8 +1,8 @@
 import { useId, useRef, useState } from 'react'
 import { useScopedConfirm } from '../AppDialog'
-import { DetailView } from '../DetailView'
 import type { CardioEntry, SetEntry } from './WorkoutSession'
-import { applyRepPattern, evaluateResult, type ResultBaseline, type ResultIssue } from './resultRules'
+import { evaluateResult, type ResultBaseline, type ResultIssue } from './resultRules'
+import { quickRepPattern, steppedWeight } from './quickEntry'
 
 export type ResultEditorProps = {
   sets: SetEntry[]
@@ -35,6 +35,10 @@ export function ResultEditor({ sets, cardio, note, issues = [], baseline, onSets
   const id = useId()
   const root = useRef<HTMLDivElement>(null)
   const [submitted, setSubmitted] = useState(false)
+  const [customize, setCustomize] = useState(Boolean(baseline))
+  const [sharedDraft, setSharedDraft] = useState('')
+  const uniformWeight = sets.every(set => set.weight === sets[0]?.weight)
+  const sharedWeight = uniformWeight ? sets[0]?.weight || '' : sharedDraft
   // These identities and original rows live only for this editor instance, never in saved data.
   const nextRowId = useRef(sets.length)
   const [rows, setRows] = useState(() => sets.map((_, index) => ({ id: index, original: baseline?.sets[index] })))
@@ -53,21 +57,23 @@ export function ResultEditor({ sets, cardio, note, issues = [], baseline, onSets
     setSubmitted(true)
     if (found.length) {
       const first = found[0]
-      root.current?.querySelector<HTMLElement>(`[data-result-field="${first.field}${first.index === undefined ? '' : `-${first.index}`}"]`)?.focus()
+      if (first.field === 'weight' || first.field === 'sets') setCustomize(true)
+      requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(`[data-result-field="${first.field}${first.index === undefined ? '' : `-${first.index}`}"]`)?.focus())
       return
     }
     onConfirm()
   }
+  const applyWeight = async (weight: string) => {
+    if (sets.some(set => set.weight !== sets[0]?.weight) && !await confirm('This replaces different set weights, including any blank values. Continue?', 'Replace weights', 'Keep weights')) return
+    changeSets(sets.map(set => ({ ...set, weight, done: false })))
+  }
   return <div className="result-editor" ref={root}>
     {baseline && evaluateResult(baseline.sets.filter((row): row is SetEntry => Boolean(row)), baseline.cardio).length > 0 && <p>Older values can be kept unchanged. Values that cannot be compared numerically are excluded from relevant metrics.</p>}
     {cardio ? <div className="result-editor-cardio">{([['duration', 'Duration (min)'], ['speed', 'Speed (km/h)'], ['incline', 'Incline (degrees)']] as const).map(([field, label]) => <label key={field} htmlFor={fieldId(field)}>{label}<input id={fieldId(field)} data-result-field={field} inputMode="decimal" value={cardio[field]} {...issueProps(field)} onChange={event => onCardio(restoreHistoricalCardio({ ...cardio, [field]: event.target.value, done: false }, baseline?.cardio))}/>{error(field)}</label>)}</div> : <>
-      <div className="result-editor-heading"><strong>Today</strong><DetailView title="Logging tools" trigger="Tools">      <div className="result-editor-shared"><button type="button" className="outline-button" disabled={!sets.length} onClick={async () => {
-        const weight = sets[0].weight
-        if (sets.slice(1).some(set => set.weight !== '' && set.weight !== weight) && !await confirm('Replace the other set weights with the first set weight?', 'Replace weights', 'Keep weights')) return
-        changeSets(sets.map(set => ({ ...set, weight, done: false })))
-      }}>Apply first set weight to all</button></div>
-      <div className="result-editor-patterns" aria-label="Rep patterns"><span>Apply reps to the first {Math.min(3, sets.length)} sets</span>{[[12,10,8],[15,12,10],[15,15,15],[10,10,8]].map(pattern => <button type="button" className="outline-button" key={pattern.join('/')} onClick={async () => { if (sets.some((set, index) => index < pattern.length && set.reps !== '' && set.reps !== String(pattern[index])) && !await confirm('Replace the entered reps in these sets?', 'Replace reps', 'Keep reps')) return; changeSets(applyRepPattern(sets, pattern)) }}>{pattern.join(' / ')}</button>)}</div>
-</DetailView></div>
+      <div className="result-editor-heading"><strong>Today</strong></div>
+      {!baseline && <><div className="result-editor-shared"><label htmlFor={`${id}-shared`}>Shared weight (kg)<input id={`${id}-shared`} inputMode="decimal" value={sharedWeight} aria-describedby={`${id}-shared-help`} placeholder={uniformWeight ? 'Blank weight' : 'Different weights'} onChange={event => { if (uniformWeight) void applyWeight(event.target.value); else setSharedDraft(event.target.value) }}/></label><button type="button" className="outline-button" disabled={steppedWeight(sharedWeight, -1) === null} aria-label="Decrease shared weight by 2.5 kg" onClick={() => { const next = steppedWeight(sharedWeight, -1); if (next !== null) { if (uniformWeight) void applyWeight(next); else setSharedDraft(next) } }}>−</button><button type="button" className="outline-button" disabled={steppedWeight(sharedWeight, 1) === null} aria-label="Increase shared weight by 2.5 kg" onClick={() => { const next = steppedWeight(sharedWeight, 1); if (next !== null) { if (uniformWeight) void applyWeight(next); else setSharedDraft(next) } }}>+</button><small id={`${id}-shared-help`}>{uniformWeight ? 'Applies to every set. Two presses change 5 kg.' : 'Your per-set weights are kept until you apply a shared weight.'}</small>{!uniformWeight && <button type="button" className="outline-button" onClick={() => void applyWeight(sharedDraft)}>Apply shared weight to all sets</button>}</div>
+      <div className="result-editor-patterns" aria-label="Rep patterns"><span>Quick fill · first three sets</span>{[[12,10,8],[15,12,10]].map(pattern => <button type="button" className="outline-button" key={pattern.join('/')} onClick={async () => { if (sets.some((set, index) => index < pattern.length && set.reps !== '' && set.reps !== String(pattern[index])) && !await confirm('Replace the entered reps in the first three sets? Extra sets and weights are kept.', 'Replace reps', 'Keep reps')) return; const next = quickRepPattern(sets, pattern); const nextRows = [...rows, ...next.slice(rows.length).map(() => ({ id: nextRowId.current++, original: undefined }))]; setRows(nextRows); changeSets(next, nextRows) }}>{pattern.join(' / ')}</button>)}</div><button type="button" className="text-button" aria-pressed={customize} onClick={() => setCustomize(!customize)}>{customize ? 'Done customizing sets' : 'Customize sets'}</button></>}
+      {(!baseline && !customize) ? <div className="result-quick-rows">{sets.map((set, index) => <div role="group" aria-label={`Set ${index + 1}`} key={rows[index]?.id ?? index}><span>Set {index + 1}</span><span>{set.weight === '' ? 'No weight' : `${set.weight} kg`}</span><label htmlFor={fieldId('reps', index)}>Reps<input id={fieldId('reps', index)} data-result-field={`reps-${index}`} inputMode="numeric" value={set.reps} {...issueProps('reps', index)} onChange={event => changeSets(sets.map((item, i) => i === index ? { ...item, reps: event.target.value, done: false } : item))}/>{error('reps', index)}</label></div>)}{error('sets')}</div> : <>
       <div className="result-editor-columns" aria-hidden="true"><span>Set</span><span>Weight (kg)</span><span>Reps</span><span></span></div>
       {sets.map((set, index) => <div className="result-editor-set" role="group" aria-label={`Set ${index + 1}`} key={rows[index]?.id ?? index}>
         <span aria-hidden="true" className="result-set-number">{index + 1}</span>
@@ -75,7 +81,7 @@ export function ResultEditor({ sets, cardio, note, issues = [], baseline, onSets
         <label htmlFor={fieldId('reps', index)}><span className="result-field-label">Reps</span><input id={fieldId('reps', index)} data-result-field={`reps-${index}`} inputMode="numeric" value={set.reps} {...issueProps('reps', index)} onChange={event => changeSets(sets.map((item, i) => i === index ? { ...item, reps: event.target.value, done: false } : item))}/>{error('reps', index)}</label>
         <button type="button" className="text-button" aria-label={`Remove set ${index + 1}`} disabled={sets.length <= 1} onClick={async () => { if ((set.weight !== '' || set.reps !== '') && !await confirm(`Remove set ${index + 1} and its entered values?`, 'Remove set', 'Keep set')) return; const nextRows = rows.filter((_, i) => i !== index); setRows(nextRows); changeSets(sets.filter((_, i) => i !== index), nextRows) }}>×</button>
       </div>)}
-      <button type="button" className="outline-button" data-result-field="sets" onClick={() => { const nextRows = [...rows, { id: nextRowId.current++, original: undefined }]; setRows(nextRows); changeSets([...sets, { weight: '', reps: '', done: false }], nextRows) }}>Add set</button>{error('sets')}
+      <button type="button" className="outline-button" data-result-field="sets" onClick={() => { const nextRows = [...rows, { id: nextRowId.current++, original: undefined }]; setRows(nextRows); changeSets([...sets, { weight: '', reps: '', done: false }], nextRows) }}>Add set</button>{error('sets')}</>}
     </>}
     <label className="session-note" htmlFor={fieldId('note')}>Note <span>Optional</span><textarea id={fieldId('note')} value={note} onChange={event => onNote(event.target.value)}/></label>
     {(fieldIssues.length > 0 || issues.length > 0) && <div role="alert" className="result-editor-summary">{fieldIssues.length > 0 && <p>Check the highlighted fields before saving.</p>}{issues.map((issue, index) => <p key={`${issue}-${index}`}>{issue}</p>)}</div>}

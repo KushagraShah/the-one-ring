@@ -80,7 +80,7 @@ export function HistoryDialog({ title, paused = false, onClose, children }: { ti
 
 export function EvidenceView({ title, trigger, paused, children }: { title: string; trigger?: ReactNode; paused?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(false)
-  return <div className="chart-results"><button type="button" className="detail-trigger" onClick={() => setOpen(true)}>{trigger || `View evidence for ${title}`}<span aria-hidden="true">›</span></button>{open && <HistoryDialog title={title} paused={paused} onClose={() => setOpen(false)}>{children}</HistoryDialog>}</div>
+  return <div className="chart-results"><button type="button" className="detail-trigger" onClick={() => setOpen(true)}>{trigger || `View records for ${title}`}<span aria-hidden="true">›</span></button>{open && <HistoryDialog title={title} paused={paused} onClose={() => setOpen(false)}>{children}</HistoryDialog>}</div>
 }
 
 export type InsightPoint = { date: string; value: number; detail?: string; exercise?: WorkoutExercise; ref?: OccurrenceRef; open?: () => void }
@@ -105,9 +105,9 @@ export function InsightRecords({ points, heading, unit, onSelect, selected, paus
   const start = current * pageSize
   const rows = points.slice().reverse().slice(start, start + pageSize)
   return <EvidenceView title={`${heading}: recorded values`} trigger={`View ${points.length} recorded values`} paused={paused}>
-    <table className="result-table"><thead><tr><th scope="col">Date</th><th scope="col">{heading}</th><th scope="col">Result and evidence</th></tr></thead><tbody>{rows.map((point, index) => {
+    <table className="result-table"><thead><tr><th scope="col">Date</th><th scope="col">{heading}</th><th scope="col">Result and workout</th></tr></thead><tbody>{rows.map((point, index) => {
       const key = pointKey(point)
-      return <tr key={key}><td>{onSelect ? <button className="chart-point" aria-pressed={selected === points.length - start - index - 1} onClick={() => onSelect(points.length - start - index - 1)}>{insightDateLabel(point.date)}</button> : insightDateLabel(point.date)}</td><td>{point.value} {unit}{point.detail && <small>{point.detail}</small>}</td><td>{point.exercise && <span>{point.exercise.skipped ? 'Skipped' : formatResult(point.exercise.sets, point.exercise.cardio) || 'Not completed'}</span>} {point.open ? <button type="button" data-occurrence={point.ref && occurrenceKey(point.ref)} data-history-focus={`${heading}-${key}`} onClick={point.open}>Open result</button> : <span>Workout link unavailable</span>}</td></tr>
+      return <tr key={key}><td>{onSelect ? <button className="chart-point" aria-pressed={selected === points.length - start - index - 1} onClick={() => onSelect(points.length - start - index - 1)}>{insightDateLabel(point.date)}</button> : insightDateLabel(point.date)}</td><td>{point.value} {unit}{point.detail && <small>{point.detail}</small>}</td><td>{point.exercise && <span>{point.exercise.skipped ? 'Skipped' : formatResult(point.exercise.sets, point.exercise.cardio) || 'Not completed'}</span>} {point.open ? <button type="button" data-occurrence={point.ref && occurrenceKey(point.ref)} data-history-focus={`${heading}-${key}`} onClick={point.open}>View workout</button> : <span>Workout link unavailable</span>}</td></tr>
     })}</tbody></table>
     {pages > 1 && <div><button className="outline-button" type="button" disabled={current === 0} onClick={() => setPage(current - 1)}>Previous page</button> <span>Page {current + 1} of {pages}</span> <button className="outline-button" type="button" disabled={current === pages - 1} onClick={() => setPage(current + 1)}>Next page</button></div>}
   </EvidenceView>

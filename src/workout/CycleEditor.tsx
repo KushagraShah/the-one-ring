@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ChoiceSelect } from '../ChoiceSelect'
 import type { Exercise } from './ExerciseLibrary'
 import type { RoutineDay } from './RoutineBuilder'
-import { rotationDays, type Rotation } from './rotations'
+import { plannedRotation, rotationDays, type Rotation } from './rotations'
 import { calculateCycleImpact, type CycleEditorDraft } from './cycleEditorImpact'
 import { useDraftCapture } from '../app/DraftCapture'
 
@@ -90,10 +90,18 @@ export function CycleEditor<D extends RoutineDay>({ days, rotations, library, or
       {days.map(day => <label key={day.id || day.name}><input type="checkbox" checked={draft.days.includes(day.name)} onChange={event => setDraft({ ...draft, days: event.target.checked ? [...draft.days, day.name] : draft.days.filter(name => name !== day.name) })}/><span>{day.name || 'Unnamed day'}</span></label>)}
       {draft.days.filter(name => !days.some(day => day.name === name)).map(name => <p key={name}>Unavailable day: {name}</p>)}
     </fieldset>
-    <section aria-labelledby="cycle-impact-heading"><h2 id="cycle-impact-heading">Impact on routine draft</h2>
-      <p>Remaining after applying: {impact.remaining.length ? impact.remaining.map(label).join(' → ') : 'None'}</p>
+    <section aria-labelledby="cycle-impact-heading"><h2 id="cycle-impact-heading">Routine draft preview</h2>
+      <p>Next variant: {impact.remaining[0] ? label(impact.remaining[0]) : 'None selected'}</p>
+      <p>Remaining in this pass: {impact.remaining.length ? impact.remaining.map(label).join(' → ') : 'None'}</p>
       {impact.resetProgress && <p>All remaining variants were removed. A new pass will start with all selected variants.</p>}
-      <ul>{impact.effects.map(effect => <li key={effect.day}><strong>{effect.day || 'Unnamed day'}:</strong> {effect.detail}</li>)}</ul>
+      <div className="cycle-impact-list" tabIndex={0} aria-label="Impact by routine day"><table><thead><tr><th scope="col">Day</th><th scope="col">Action</th><th scope="col">Next variant</th></tr></thead><tbody>{impact.effects.map(effect => {
+        const linked = draft.days.includes(effect.day)
+        const wasLinked = Boolean(original && rotationDays(original).includes(effect.day))
+        const nextDay = impact.result?.days.find(day => day.name === effect.day)
+        const oldDay = days.find(day => day.name === effect.day)
+        const unchanged = effect.kind === 'unchanged' || (effect.kind === 'reuse' && wasLinked && nextDay === oldDay && original && impact.remaining[0] === plannedRotation(original))
+        return <tr key={effect.day} className={unchanged ? 'cycle-impact-unchanged' : 'cycle-impact-changed'}><th scope="row">{effect.day || 'Unnamed day'}</th><td><strong>{unchanged ? 'Unchanged' : effect.kind === 'conflict' ? 'Needs attention' : effect.kind === 'add' ? 'Add cycle' : effect.kind === 'remove' ? 'Remove cycle' : wasLinked ? 'Update cycle' : 'Link existing slot'}</strong><small>{effect.detail}</small></td><td>{linked && impact.remaining[0] ? label(impact.remaining[0]) : '—'}</td></tr>
+      })}</tbody></table></div>
       {impact.errors.length > 0 && <div role="status"><p>Resolve before applying:</p><ul>{impact.errors.map((error, index) => <li key={index}>{error}</li>)}</ul></div>}
     </section>
     <div className="cycle-edit-actions"><button type="button" className="primary" disabled={!impact.result} onClick={() => {

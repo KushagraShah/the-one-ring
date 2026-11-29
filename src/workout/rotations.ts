@@ -35,9 +35,9 @@ export function planExercises(dayName: string, exercises: Exercise[], library: E
   })
 }
 
-export function advanceRotations(rotations: Rotation[], exercises: Exercise[], completedNames: string[]): Rotation[] {
+export function advanceRotations(rotations: Rotation[], exercises: (Exercise & { cycleSelectionId?: string })[], completedNames: string[]): Rotation[] {
   return rotations.map(group => {
-    const performed = exercises.find(exercise => exercise.rotationGroupId === group.id && completedNames.includes(exercise.name) && exercise.id && group.options.includes(exercise.id))
+    const performed = exercises.find(exercise => exercise.rotationGroupId === group.id && exercise.cycleSelectionId === group.id && completedNames.includes(exercise.name) && exercise.id && group.options.includes(exercise.id))
     if (!performed?.id) return group
     const remaining = remainingRotationOptions(group)
     if (!remaining.includes(performed.id)) return group

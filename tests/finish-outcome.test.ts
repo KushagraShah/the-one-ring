@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { finishOutcome } from '../src/workout/finishOutcome'
 import type { Session } from '../src/workout/WorkoutSession'
 
-const press = { id: 'a', name: 'Press', equipment: '', sets: '', rotationGroupId: 'c' }
+const press = { id: 'a', name: 'Press', equipment: '', sets: '', rotationGroupId: 'c', cycleSelectionId: 'c' }
 const day = { name: 'Push', subtitle: '', exercises: [press] }
 const rotation = { id: 'c', name: 'Press cycle', primaryDay: 'Push', complementDay: '', options: ['a', 'b'], remainingIds: ['a', 'b'] }
 const session: Session = { day: 'Push', exercises: [press], entries: { Press: [{ weight: '', reps: '8', done: true }, { weight: '0', reps: '7', done: true }] }, skipped: [], warmups: [] }

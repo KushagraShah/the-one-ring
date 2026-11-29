@@ -58,3 +58,16 @@ test('quick history includes all occurrences in three distinct eligible workouts
   assert.equal(records[2].identity, 'legacy-name')
   assert.notEqual(records[0].ref.resultKey, records[1].ref.resultKey)
 })
+
+test('increasing the workout limit retains every occurrence in each newly included workout', () => {
+  const target = { id: 'a', name: 'Press', equipment: '', sets: '' }
+  const result = { name: 'Press', exerciseId: 'a', skipped: false, sets: [{ weight: '', reps: '8', done: true }] }
+  const workouts: Workout[] = Array.from({ length: 7 }, (_, index) => ({
+    id: String(index), day: 'Day', date: `2026-02-${String(10 - index).padStart(2, '0')}`,
+    exercises: index === 4 ? [result, { ...result }] : [result],
+  }))
+  const now = new Date('2026-02-11T12:00:00Z')
+  assert.equal(recentWorkoutPerformances(workouts, target, 3, now).length, 3)
+  assert.equal(recentWorkoutPerformances(workouts, target, 6, now).length, 7)
+  assert.equal(recentWorkoutPerformances(workouts, target, Infinity, now).length, 8)
+})

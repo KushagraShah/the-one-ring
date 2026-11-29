@@ -33,7 +33,7 @@ export function RecordedEvidence({ exercise }: { exercise: WorkoutExercise }) {
   </>
 }
 
-export function WorkoutReview({ exercise, library, workouts, onSave, onOpenExercise, onDirty, highlighted = false }: { exercise: WorkoutExercise; library: Exercise[]; workouts: Workout[]; onSave: (next: WorkoutExercise) => void; onOpenExercise?: (exerciseId: string) => void; onDirty?: (dirty: boolean) => void; highlighted?: boolean }) {
+export function WorkoutReview({ exercise, library, workouts, onSave, onOpenExercise, onDirty, highlighted = false, readOnly = false }: { exercise: WorkoutExercise; library: Exercise[]; workouts: Workout[]; onSave: (next: WorkoutExercise) => void; onOpenExercise?: (exerciseId: string) => void; onDirty?: (dirty: boolean) => void; highlighted?: boolean; readOnly?: boolean }) {
   const confirmAction = useScopedConfirm()
   const root = useRef<HTMLDivElement>(null)
   const editButton = useRef<HTMLButtonElement>(null)
@@ -54,14 +54,14 @@ export function WorkoutReview({ exercise, library, workouts, onSave, onOpenExerc
   const completed = !exercise.skipped && (exercise.sets.length > 0 || Boolean(exercise.cardio?.done))
   const status = exercise.skipped ? 'Skipped' : completed ? 'Recorded result' : 'Not completed'
   return <div ref={root} tabIndex={-1} aria-label={`${exercise.name}: ${status}${highlighted ? ', selected result' : ''}`} className={`review-exercise ${highlighted ? 'is-highlighted' : ''}`}>
-    <div className="review-heading"><strong>{exercise.name}</strong>{completed && <button ref={editButton} className="text-button" onClick={() => { setSets(exercise.sets); setCardio(exercise.cardio); setNote(exercise.note || ''); setEditing(true) }}>Edit</button>}</div>
+    <div className="review-heading"><strong>{exercise.name}</strong>{completed && !readOnly && <button ref={editButton} className="text-button" onClick={() => { setSets(exercise.sets); setCardio(exercise.cardio); setNote(exercise.note || ''); setEditing(true) }}>Edit</button>}</div>
     <span>{status}{highlighted ? ' · Selected result' : ''}</span>
     {exercise.skipped && (exercise.sets.length > 0 || exercise.cardio) && <small>Retained recorded values (excluded from training summaries)</small>}
     <RecordedEvidence exercise={exercise}/>
     {exercise.exerciseId && onOpenExercise && <button className="text-button" onClick={() => onOpenExercise(exercise.exerciseId!)}>Exercise library</button>}
     {exercise.correctedFrom && <small>Originally recorded as: {exercise.correctedFrom.name}{exercise.correctedFrom.equipment ? ` · ${exercise.correctedFrom.equipment}` : ''}{exercise.correctedFrom.exerciseId ? ' (exact variant)' : ' (exact variant unknown)'}</small>}
     {exercise.plannedName && <small>Originally planned: {exercise.plannedName}{exercise.plannedId ? ' (exact variant)' : ' (exact variant not recorded)'}</small>}
-    {completed && <button className="text-button review-correct" onClick={() => setCorrecting(true)}>Change recorded exercise</button>}
+    {completed && !readOnly && <button className="text-button review-correct" onClick={() => setCorrecting(true)}>Change recorded exercise</button>}
     {correcting && <ExercisePicker exercises={library.filter(item => item.id !== exercise.exerciseId && isCardio(item) === Boolean(exercise.cardio?.done))} onClose={() => { setCorrecting(false); focusResult() }} onChoose={async id => {
       const target = library.find(item => item.id === id)
       if (!target || !await confirmAction(`Move this result to ${target.name}? The original plan and cycle progress stay unchanged.`, 'Move result', 'Keep identity')) return

@@ -11,14 +11,15 @@ const group: Rotation = { id: 'arms', name: 'Arms', primaryDay: 'Push', compleme
 test('same cycle advances across multiple days and keeps out-of-order variants accounted for', () => {
   const onPush = planExercises('Push', [a], [a, b, c], [group])[0]
   assert.equal(onPush.id, 'a')
-  const afterA = advanceRotations([group], [onPush], ['A'])[0]
+  assert.deepEqual(advanceRotations([group], [onPush], ['A']), [group])
+  const afterA = advanceRotations([group], [{ ...onPush, cycleSelectionId: group.id }], ['A'])[0]
   assert.equal(plannedRotation(afterA), 'b')
   const onOther = planExercises('Accessories', [b], [a, b, c], [afterA])[0]
   assert.equal(onOther.id, 'b')
-  const override = { ...c, rotationGroupId: group.id, rotationMode: 'primary' as const }
+  const override = { ...c, rotationGroupId: group.id, cycleSelectionId: group.id, rotationMode: 'primary' as const }
   const afterC = advanceRotations([afterA], [override], ['C'])[0]
   assert.equal(plannedRotation(afterC), 'b')
-  const afterB = advanceRotations([afterC], [onOther], ['B'])[0]
+  const afterB = advanceRotations([afterC], [{ ...onOther, cycleSelectionId: group.id }], ['B'])[0]
   assert.equal(plannedRotation(afterB), 'a')
 })
 
@@ -32,8 +33,8 @@ test('single-day and legacy cycles use their saved state; skips and unrelated va
 })
 
 test('repeating an accounted member leaves the pending suggestion and cycle independent', () => {
-  const afterA = advanceRotations([group], [{ ...a, rotationGroupId: group.id }], ['A'])[0]
-  assert.deepEqual(advanceRotations([afterA], [{ ...a, rotationGroupId: group.id }], ['A']), [afterA])
+  const afterA = advanceRotations([group], [{ ...a, rotationGroupId: group.id, cycleSelectionId: group.id }], ['A'])[0]
+  assert.deepEqual(advanceRotations([afterA], [{ ...a, rotationGroupId: group.id, cycleSelectionId: group.id }], ['A']), [afterA])
   assert.equal(plannedRotation(afterA), 'b')
   assert.deepEqual(rotationDays({ ...group, days: ['Push'] }), ['Push'])
   const legacy = { ...group, days: undefined, lastPrimaryId: 'b' }

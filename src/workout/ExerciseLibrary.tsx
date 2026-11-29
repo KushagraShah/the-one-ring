@@ -7,7 +7,8 @@ import type { Workout } from './WorkoutSession'
 import { ExerciseDetails } from './ExerciseDetails'
 import { Sheet } from './Sheet'
 import { useDraftCapture } from '../app/DraftCapture'
-import { classificationFields, classificationLabel, duplicateCandidates, exerciseMatches, labelKey, uniqueLabels, type ExerciseClassification } from './classification'
+import { classificationLabel, duplicateCandidates, exerciseMatches, labelKey, uniqueLabels, type ExerciseClassification } from './classification'
+import { libraryBrowseView } from './libraryBrowseView'
 
 export type Exercise = { id?: string; name: string; equipment: string; sets: string; kind?: 'strength' | 'cardio'; note?: string; instructions?: string; video?: string; tags?: string[]; classification?: ExerciseClassification; archived?: boolean; alternatives?: string[]; rotationGroupId?: string; rotationMode?: 'primary' | 'complement'; plannedName?: string; plannedId?: string; routineSlotId?: string; sessionSlotId?: string; sessionItemId?: string; sessionSource?: 'planned' | 'cycle' | 'substitution' | 'extra' }
 
@@ -58,19 +59,28 @@ export function ExerciseLibrary({ exercises, workouts, onSave, onDirty, target, 
   const nameInput = useRef<HTMLInputElement>(null)
   const videoInput = useRef<HTMLInputElement>(null)
   const [search, setSearch] = useState('')
-  const [tagFilter, setTagFilter] = useState('')
-  const [showArchived, setShowArchived] = useState(false)
+  const [status, setStatus] = useState('active')
+  const [filters, setFilters] = useState<Record<string, string>>({})
+  const [browse, setBrowse] = useState('flat')
+  const [browseMuscle, setBrowseMuscle] = useState<string | null>(null)
+  const [browseFamily, setBrowseFamily] = useState<string | null>(null)
+  const [secondaryText, setSecondaryText] = useState('')
+  const [sessionText, setSessionText] = useState('')
+  const [roleText, setRoleText] = useState('')
+  const [familyName, setFamilyName] = useState('')
   const [tagText, setTagText] = useState('')
   const [selected, setSelected] = useState<string | null>(null)
-  const [facet, setFacet] = useState('')
   const [sort, setSort] = useState('name')
   const [page, setPage] = useState(0)
   const [reviewing, setReviewing] = useState(false)
   const [candidatePage, setCandidatePage] = useState(0)
   const candidateHeading = useRef<HTMLHeadingElement>(null)
   const original = baseline || empty
-  const dirty = Boolean(editing && (JSON.stringify(editing) !== JSON.stringify(original) || tagText !== (original?.tags || []).join(',')))
-  useDraftCapture('workout-exercise', { originalName, exercise: editing, tagText }, dirty)
+  const dirty = Boolean(editing && (JSON.stringify(editing) !== JSON.stringify(original) || tagText !== (original?.tags || []).join(',') || secondaryText !== (original.classification?.secondaryMuscles || []).join(',') || sessionText !== (original.classification?.sessions || []).join(',') || roleText !== (original.classification?.roles || []).join(',') || familyName !== (original.classification?.familyName || '')))
+  useDraftCapture('workout-exercise', { originalName, exercise: editing, tagText, secondaryText, sessionText, roleText, familyName }, dirty)
+  function initializeFields(exercise: Exercise) {
+    setTagText((exercise.tags || []).join(',')); setSecondaryText((exercise.classification?.secondaryMuscles || []).join(',')); setSessionText((exercise.classification?.sessions || []).join(',')); setRoleText((exercise.classification?.roles || []).join(',')); setFamilyName(exercise.classification?.familyName || '')
+  }
   const selectedExercise = exercises.find(item => (item.id || item.name) === selected)
   const candidates = useMemo(() => selectedExercise && reviewing ? duplicateCandidates(selectedExercise, exercises) : [], [selectedExercise, exercises, reviewing])
   const candidatePages = Math.max(1, Math.ceil(candidates.length / 40))
@@ -79,14 +89,38 @@ export function ExerciseLibrary({ exercises, workouts, onSave, onDirty, target, 
   useEffect(() => { onDirty(dirty); return () => onDirty(false) }, [dirty, onDirty])
   useEffect(() => {
     if (!target) return
-    if (target.create) { setOriginalName(null); setBaseline(empty); setEditing({ ...empty }); setTagText(''); setError('') }
+    if (target.create) { setOriginalName(null); setBaseline(empty); setEditing({ ...empty }); initializeFields(empty); setError('') }
     else if (target.exerciseId) setSelected(target.exerciseId)
   }, [target?.key])
-  const tags = uniqueLabels(exercises.flatMap(exercise => exercise.tags || [])).sort((a, b) => a.localeCompare(b))
-  const facets = uniqueLabels(exercises.flatMap(exercise => classificationFields.map(field => exercise.classification?.[field] || ''))).sort((a, b) => a.localeCompare(b))
-  const visible = exercises.filter(exercise => (showArchived || !exercise.archived) && (!tagFilter || exercise.tags?.some(tag => labelKey(tag) === tagFilter)) && (!facet || (facet === '__unclassified' ? classificationFields.every(field => !exercise.classification?.[field]?.trim()) : classificationFields.some(field => labelKey(exercise.classification?.[field] || '') === facet))) && exerciseMatches(exercise, search)).sort((a, b) => (sort === 'equipment' ? a.equipment.localeCompare(b.equipment) : sort === 'muscle' ? classificationLabel(a, 'muscle').localeCompare(classificationLabel(b, 'muscle')) : 0) || a.name.localeCompare(b.name))
-  useEffect(() => { setPage(0) }, [search, tagFilter, facet, sort, showArchived])
-  const currentPage = Math.min(page, Math.max(0, Math.ceil(visible.length / 40) - 1))
+  const facetValues = (exercise: Exercise, field: string): string[] => {
+    const c = exercise.classification
+    if (field === 'kind') return c?.kind ? [c.kind] : []
+    if (field === 'muscle') return [c?.muscle || '', ...(c?.secondaryMuscles || [])].filter(Boolean)
+    if (field === 'family') return c?.familyName ? [c.familyName] : []
+    if (field === 'equipment') return c?.equipment ? [c.equipment] : []
+    if (field === 'session') return c?.sessions || []
+    if (field === 'role') return c?.roles || []
+    return exercise.tags || []
+  }
+  const filterFields = ['kind', 'muscle', 'family', 'equipment', 'session', 'role', 'tag']
+  const visible = exercises.filter(exercise => (status === 'all' || (status === 'archived' ? exercise.archived : !exercise.archived)) && Object.entries(filters).every(([field, value]) => !value || (value === '__unclassified' ? !facetValues(exercise, field).length : facetValues(exercise, field).some(item => labelKey(item) === value))) && exerciseMatches(exercise, search)).sort((a, b) => (sort === 'equipment' ? classificationLabel(a, 'equipment').localeCompare(classificationLabel(b, 'equipment')) || a.equipment.localeCompare(b.equipment) : sort === 'muscle' ? classificationLabel(a, 'muscle').localeCompare(classificationLabel(b, 'muscle')) : 0) || a.name.localeCompare(b.name))
+  useEffect(() => { setPage(0) }, [search, filters, sort, status, browse, browseMuscle, browseFamily])
+  const browseView = libraryBrowseView(visible, browseMuscle, browseFamily)
+  const { selectedMuscle, selectedFamily, families } = browseView
+  const variants = browse === 'flat' ? visible : browseView.variants
+  const groups = browse === 'grouped' ? browseView.groups : null
+  useEffect(() => {
+    if (browse === 'flat' || !selectedMuscle) { setBrowseMuscle(null); setBrowseFamily(null) }
+    else if (!selectedFamily) setBrowseFamily(null)
+  }, [browse, selectedMuscle?.key, selectedFamily?.key])
+  const total = groups ? groups.length : variants.length
+  const currentPage = Math.min(page, Math.max(0, Math.ceil(total / 40) - 1))
+  const groupMuscleName = selectedMuscle?.label || 'Unclassified'
+  const groupFamilyName = selectedFamily?.label || 'Unclassified'
+  const browseTo = (muscle: string | null, family: string | null = null) => {
+    setBrowseMuscle(muscle); setBrowseFamily(family); setPage(0)
+    requestAnimationFrame(() => count.current?.focus())
+  }
   const closeEditor = async () => { if (!dirty || await confirmAction('Discard exercise edits?', 'Discard edits', 'Keep editing')) setEditing(null) }
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -99,21 +133,31 @@ export function ExerciseLibrary({ exercises, workouts, onSave, onDirty, target, 
       try { const url = new URL(editing.video); if (!['http:', 'https:'].includes(url.protocol)) throw new Error() } catch { invalid('video', 'Enter a complete http or https video URL.'); return }
     }
     const parsedTags = uniqueLabels(tagText.split(','))
-    const saved = { ...editing, id: originalName ? editing.id : crypto.randomUUID(), name, tags: parsedTags }
-    onSave(originalName ? exercises.map(e => e === baseline ? saved : e) : [...exercises, saved])
+    const trimmedFamily = familyName.trim()
+    const familyId = trimmedFamily ? editing.classification?.familyId || crypto.randomUUID() : undefined
+    const saved = { ...editing, id: originalName ? editing.id : crypto.randomUUID(), name, tags: parsedTags, classification: { ...editing.classification, familyId, familyName: trimmedFamily || undefined, secondaryMuscles: uniqueLabels(secondaryText.split(',')), sessions: uniqueLabels(sessionText.split(',')), roles: uniqueLabels(roleText.split(',')) } }
+    const updated = originalName ? exercises.map(e => e === baseline ? saved : e) : [...exercises, saved]
+    onSave(familyId ? updated.map(e => e !== saved && e.classification?.familyId === familyId ? { ...e, classification: { ...e.classification, familyName: trimmedFamily } } : e) : updated)
     if (!selected) setSelected(saved.id || saved.name)
     setEditing(null); setError('')
   }
   return <div id={scopeId} data-library-scope ref={container} hidden={!active} className={detailOnly ? 'contextual-library' : undefined}>
-    <div hidden={Boolean(selectedExercise)} className="library-heading"><h1>Exercise library<span className="accent">.</span></h1><button className="primary" onClick={() => { setOriginalName(null); setBaseline(empty); setEditing({ ...empty }); setTagText(''); setError('') }}><Plus size={16}/> New exercise</button>{onReturn && <button className="outline-button" onClick={onReturn}>Return to task</button>}</div>
+    <div hidden={Boolean(selectedExercise)} className="library-heading"><h1>Exercise library<span className="accent">.</span></h1><button className="primary" onClick={() => { setOriginalName(null); setBaseline(empty); setEditing({ ...empty }); initializeFields(empty); setError('') }}><Plus size={16}/> New exercise</button>{onReturn && <button className="outline-button" onClick={onReturn}>Return to task</button>}</div>
     {editing && <Sheet title={originalName ? 'Edit exercise' : 'New exercise'} onClose={closeEditor}><form noValidate className="library-form" onSubmit={submit}>
       <h2>{originalName ? 'Edit exercise' : 'New exercise'}</h2>
       <p>Give similar machines distinct names so their records stay separate.</p>
        <label>Exercise / variant name<input ref={nameInput} required maxLength={100} aria-invalid={Boolean(error && errorField === 'name') || undefined} aria-describedby={error && errorField === 'name' ? errorId : undefined} placeholder="e.g. HammerStrength chest press" value={editing.name} onChange={e => setEditing({ ...editing, name: e.target.value })}/></label>
       <label>Machine or equipment<input placeholder="e.g. HammerStrength chest press machine" value={editing.equipment} onChange={e => setEditing({ ...editing, equipment: e.target.value })}/></label>
-      {classificationFields.map(field => <label key={field}>{field === 'form' ? 'Form / family' : field === 'muscle' ? 'Muscle group' : 'Equipment category'} <span>Optional; leave blank for Unclassified.</span><input value={editing.classification?.[field] || ''} onChange={event => setEditing({ ...editing, classification: { ...editing.classification, [field]: event.target.value } })}/></label>)}
+      <label>Kind<ChoiceSelect label="Kind" value={editing.classification?.kind || ''} onChange={value => setEditing({ ...editing, classification: { ...editing.classification, kind: (value || undefined) as ExerciseClassification['kind'] } })}><option value="">Unclassified</option><option value="strength">Strength</option><option value="cardio">Cardio</option><option value="mobility">Mobility / stretch</option></ChoiceSelect></label>
+      <label>Primary muscle<input value={editing.classification?.muscle || ''} onChange={event => setEditing({ ...editing, classification: { ...editing.classification, muscle: event.target.value } })}/></label>
+      <label>Secondary muscles <span>Comma separated</span><input value={secondaryText} onChange={event => setSecondaryText(event.target.value)}/></label>
+      <label>Movement family <span>Leave blank for Unclassified. Renaming a family updates its variants.</span><input value={familyName} onChange={event => setFamilyName(event.target.value)}/></label>
+      <label>Use an existing family<ChoiceSelect label="Use an existing family" value={editing.classification?.familyId || ''} onChange={value => { const family = exercises.find(item => item.classification?.familyId === value)?.classification; setEditing({ ...editing, classification: { ...editing.classification, familyId: value || undefined } }); setFamilyName(family?.familyName || '') }}><option value="">New or unclassified</option>{exercises.filter((item, index, all) => item.classification?.familyId && all.findIndex(other => other.classification?.familyId === item.classification?.familyId) === index).map(item => <option key={item.classification!.familyId} value={item.classification!.familyId}>{item.classification!.familyName} · {item.name}</option>)}</ChoiceSelect></label>
+      <label>Equipment label <span>e.g. Basic machine, Fancy machine, Cable machine, Dumbbells</span><input value={editing.classification?.equipment || ''} onChange={event => setEditing({ ...editing, classification: { ...editing.classification, equipment: event.target.value } })}/></label>
+      <label>Session labels <span>Comma separated, e.g. Push, Accessories</span><input value={sessionText} onChange={event => setSessionText(event.target.value)}/></label>
+      <label>Role labels <span>Comma separated, e.g. Anchor, Accessory</span><input value={roleText} onChange={event => setRoleText(event.target.value)}/></label>
       <label>Tags <span>Optional, separated by commas. For browsing your library.</span><input placeholder="e.g. Chest, Machine, Anchor" value={tagText} onChange={e => setTagText(e.target.value)}/></label>
-      <label>Tracking type<ChoiceSelect label="Tracking type" value={editing.kind || (/treadmill/i.test(editing.name) ? 'cardio' : 'strength')} onChange={value => setEditing({ ...editing, kind: value as 'strength' | 'cardio' })}><option value="strength">Strength: weight and reps</option><option value="cardio">Cardio: duration, speed and incline</option></ChoiceSelect></label>
+      <label>Tracking type<ChoiceSelect label="Tracking type" value={editing.kind || 'strength'} onChange={value => setEditing({ ...editing, kind: value as 'strength' | 'cardio' })}><option value="strength">Strength: weight and reps</option><option value="cardio">Cardio: duration, speed and incline</option></ChoiceSelect></label>
       <label>My setup<textarea placeholder="e.g. Seat 4, side grip" value={editing.note || ''} onChange={e => setEditing({ ...editing, note: e.target.value })}/></label>
       <label>Instructions<textarea placeholder="Quick reminders for this exercise" value={editing.instructions || ''} onChange={e => setEditing({ ...editing, instructions: e.target.value })}/></label>
        <label>Video link <span>(optional)</span><input ref={videoInput} type="url" aria-invalid={Boolean(error && errorField === 'video') || undefined} aria-describedby={error && errorField === 'video' ? errorId : undefined} placeholder="https://…" value={editing.video || ''} onChange={e => setEditing({ ...editing, video: e.target.value })}/></label>
@@ -121,22 +165,42 @@ export function ExerciseLibrary({ exercises, workouts, onSave, onDirty, target, 
        {error && <p id={errorId} role="alert" className="auth-message">{error}</p>}
       <div className="library-actions"><button className="primary">Save exercise</button><button className="outline-button" type="button" onClick={closeEditor}><span aria-hidden="true">×</span> Cancel</button></div>
     </form></Sheet>}
-    <div hidden={Boolean(selectedExercise)}><div className="library-filters"><label>Search<input type="search" placeholder="Exercise, equipment or tag" value={search} onChange={event => setSearch(event.target.value)}/></label><label>Tag<ChoiceSelect label="Tag" value={tagFilter} onChange={value => setTagFilter(value)}><option value="">All tags</option>{tags.map(tag => <option key={labelKey(tag)} value={labelKey(tag)}>{tag}</option>)}</ChoiceSelect></label><label>Classification<ChoiceSelect label="Classification" value={facet} onChange={setFacet}><option value="">All classifications</option><option value="__unclassified">Unclassified</option>{facets.map(value => <option key={labelKey(value)} value={labelKey(value)}>{value}</option>)}</ChoiceSelect></label><label>Sort<ChoiceSelect label="Sort exercises" value={sort} onChange={setSort}><option value="name">Name</option><option value="muscle">Muscle group</option><option value="equipment">Equipment</option></ChoiceSelect></label><label className="library-archive-filter"><input type="checkbox" checked={showArchived} onChange={event => setShowArchived(event.target.checked)}/> Show archived</label></div>
-    <p className="library-count" ref={count} tabIndex={-1}>{visible.length} {visible.length === 1 ? 'exercise' : 'exercises'} · Archiving hides an exercise here without changing routines or history.</p>
-    <div className="library-list"><div className="library-column-headings" aria-hidden="true"><span>Exercise / variant</span><span>Equipment</span><span>Muscle / form</span><span>Tags / status</span></div>{visible.length === 0 && <p>{exercises.length === 0 ? 'Your library is empty. Create an exercise to get started.' : 'No exercises match. Clear filters or show archived exercises.'}</p>}{visible.slice(currentPage * 40, (currentPage + 1) * 40).map(exercise => <button className="library-row" key={exercise.id || exercise.name} onClick={event => { rowOrigin.current = { focus: event.currentTarget, scroll: window.scrollY }; setSelected(exercise.id || exercise.name); setReviewing(false); window.scrollTo(0, 0) }}><span><strong>{exercise.name}</strong></span><span className="library-desktop-meta"><small>{exercise.equipment || 'Unclassified'}</small></span><span className="library-desktop-meta"><small>{classificationLabel(exercise, 'muscle')} · {classificationLabel(exercise, 'form')}</small></span><span className="library-desktop-meta"><small>{exercise.archived ? 'Archived' : 'Active'} {exercise.tags?.map(tag => <span key={tag} className={`category-chip category-${tagColor(tag)}`}>{tag}</span>)}</small></span><span className="library-phone-meta"><small>{exercise.equipment || 'Unclassified'} · {classificationLabel(exercise, 'muscle')}{exercise.archived ? ' · Archived' : ''}{exercise.tags?.length ? ` · ${exercise.tags.join(', ')}` : ''}</small></span><span aria-hidden="true">›</span></button>)}</div>
-    {visible.length > 40 && <div className="library-actions"><button className="outline-button" disabled={currentPage === 0} onClick={() => { setPage(currentPage - 1); requestAnimationFrame(() => count.current?.focus()) }}>Previous page</button><span>Page {currentPage + 1} of {Math.ceil(visible.length / 40)}</span><button className="outline-button" disabled={(currentPage + 1) * 40 >= visible.length} onClick={() => { setPage(currentPage + 1); requestAnimationFrame(() => count.current?.focus()) }}>Next page</button></div>}
+    <div hidden={Boolean(selectedExercise)}><div className="library-filters"><label>Search<input type="search" placeholder="Search all exercise facets" value={search} onChange={event => setSearch(event.target.value)}/></label>{filterFields.map(field => <label key={field}>{field[0].toUpperCase() + field.slice(1)}<ChoiceSelect label={field} value={filters[field] || ''} onChange={value => setFilters({ ...filters, [field]: value })}><option value="">All</option><option value="__unclassified">Unclassified</option>{uniqueLabels(exercises.flatMap(exercise => facetValues(exercise, field))).sort((a, b) => a.localeCompare(b)).map(value => <option key={labelKey(value)} value={labelKey(value)}>{value}</option>)}</ChoiceSelect></label>)}<label>Status<ChoiceSelect label="Status" value={status} onChange={setStatus}><option value="active">Active</option><option value="archived">Archived</option><option value="all">All</option></ChoiceSelect></label><label>Browse<ChoiceSelect label="Browse" value={browse} onChange={setBrowse}><option value="flat">Flat list</option><option value="grouped">Muscle → family → variant</option></ChoiceSelect></label><label>Sort<ChoiceSelect label="Sort exercises" value={sort} onChange={setSort}><option value="name">Name</option><option value="muscle">Muscle group</option><option value="equipment">Equipment</option></ChoiceSelect></label><button className="outline-button" onClick={() => { setSearch(''); setFilters({}); setStatus('active'); setSort('name'); setBrowse('flat') }}>Clear filters</button></div>
+    {browse === 'grouped' && <nav className="library-actions" aria-label="Browse path">
+      {selectedMuscle ? <button type="button" className="back-link" onClick={() => browseTo(null)}>Muscles</button> : <span aria-current="page">Muscles</span>}
+      {selectedMuscle && <><span aria-hidden="true">›</span>{selectedFamily ? <button type="button" className="back-link" onClick={() => browseTo(selectedMuscle.key)}>{groupMuscleName}</button> : <span aria-current="page">{groupMuscleName}</span>}</>}
+      {selectedFamily && <><span aria-hidden="true">›</span><span aria-current="page">{groupFamilyName}</span></>}
+    </nav>}
+    <p className="library-count" ref={count} tabIndex={-1} role="status">{groups ? `${total} ${selectedMuscle ? 'families' : 'muscle groups'}` : `${total} ${total === 1 ? 'variant' : 'variants'}`}{browse === 'grouped' ? ` · ${visible.length} matching exercises in library` : ''} · Archiving hides an exercise here without changing routines or history.</p>
+    {groups && <div className="library-list" aria-label={selectedMuscle ? `Families for ${groupMuscleName}` : 'Muscle groups'}>
+      {groups.slice(currentPage * 40, (currentPage + 1) * 40).map(group => <button key={group.key} type="button" className="sheet-row" onClick={() => browseTo(selectedMuscle ? selectedMuscle.key : group.key, selectedMuscle ? group.key : null)}><span><strong>{group.label}</strong><small>{group.count} {group.count === 1 ? 'variant' : 'variants'}{selectedMuscle && families.filter(item => labelKey(item.label) === labelKey(group.label)).length > 1 ? ` · Includes ${browseView.muscleExercises.find(exercise => (exercise.classification?.familyId || '') === group.key)?.name || 'unclassified variants'}` : ''}</small></span><span aria-hidden="true">›</span></button>)}
+      {!groups.length && <p>No groups match the current filters.</p>}
+    </div>}
+    {!groups && <div className="library-list">
+      <div className="library-column-headings" aria-hidden="true"><span>Exercise / variant</span><span>Equipment</span><span>Muscle / family</span><span>Tags / status</span></div>
+      {variants.length === 0 && <p>{exercises.length === 0 ? 'Your library is empty. Create an exercise to get started.' : 'No exercises match. Clear filters or show archived exercises.'}</p>}
+      {variants.slice(currentPage * 40, (currentPage + 1) * 40).map(exercise => <button className="library-row" key={exercise.id || exercise.name} onClick={event => { rowOrigin.current = { focus: event.currentTarget, scroll: window.scrollY }; setSelected(exercise.id || exercise.name); setReviewing(false); window.scrollTo(0, 0) }}>
+        <span><strong>{exercise.name}</strong></span>
+        <span className="library-desktop-meta"><small><span className="category-chip">Equipment: {classificationLabel(exercise, 'equipment')}</span>{exercise.equipment ? ` · ${exercise.equipment}` : ''}</small></span>
+        <span className="library-desktop-meta"><small>Muscle: {classificationLabel(exercise, 'muscle')} · Family: {exercise.classification?.familyName || 'Unclassified'}</small></span>
+        <span className="library-desktop-meta"><small>{exercise.archived ? 'Archived' : 'Active'} {exercise.tags?.map(tag => <span key={tag} className={`category-chip category-${tagColor(tag)}`}>Tag: {tag}</span>)}</small></span>
+        <span className="library-phone-meta"><small><span className="category-chip">Equipment: {classificationLabel(exercise, 'equipment')}</span>{exercise.equipment ? ` · ${exercise.equipment}` : ''} · Muscle: {classificationLabel(exercise, 'muscle')} · Family: {exercise.classification?.familyName || 'Unclassified'}{exercise.archived ? ' · Archived' : ''}{exercise.tags?.length ? ` · Tags: ${exercise.tags.join(', ')}` : ''}</small></span>
+        <span aria-hidden="true">›</span>
+      </button>)}
+    </div>}
+    {total > 40 && <div className="library-actions"><button className="outline-button" disabled={currentPage === 0} onClick={() => { setPage(currentPage - 1); requestAnimationFrame(() => count.current?.focus()) }}>Previous page</button><span>Page {currentPage + 1} of {Math.ceil(total / 40)}</span><button className="outline-button" disabled={(currentPage + 1) * 40 >= total} onClick={() => { setPage(currentPage + 1); requestAnimationFrame(() => count.current?.focus()) }}>Next page</button></div>}
     </div>
     {selectedExercise && <div className="library-detail">
       {!hideDetailReturn && <button className="back-link" onClick={() => { if (detailOnly && onReturn) onReturn(); else { setSelected(null); requestAnimationFrame(() => { window.scrollTo(0, rowOrigin.current?.scroll || 0); rowOrigin.current?.focus.focus({ preventScroll: true }) }) } }}>{detailOnly ? '← Return to previous view' : '← Return to exercises'}</button>}
       <h1>{selectedExercise.name}</h1>
       {notice && <p role="status">{notice}</p>}
-      <p>{classificationFields.map(field => `${field === 'form' ? 'Form / family' : field === 'muscle' ? 'Muscle' : 'Equipment category'}: ${classificationLabel(selectedExercise, field)}`).join(' · ')}</p>
+      <p>Kind: {selectedExercise.classification?.kind || 'Unclassified'} · Primary muscle: {classificationLabel(selectedExercise, 'muscle')} · Secondary muscles: {selectedExercise.classification?.secondaryMuscles?.join(', ') || 'Unclassified'} · Family: {selectedExercise.classification?.familyName || 'Unclassified'} · Equipment: {classificationLabel(selectedExercise, 'equipment')} · Sessions: {selectedExercise.classification?.sessions?.join(', ') || 'Unclassified'} · Roles: {selectedExercise.classification?.roles?.join(', ') || 'Unclassified'}</p>
       <div className="library-tags">{selectedExercise.tags?.map(tag => <span key={tag}>{tag}</span>)}</div>
       <ExerciseDetails key={selectedExercise.id || selectedExercise.name} inline paused={!active} exercise={selectedExercise} workouts={workouts} onOpenWorkout={onOpenWorkout}/>
       {selectedExercise.id && onOpenHistory && <button className="outline-button" onClick={() => onOpenHistory(selectedExercise.id!)}>All recorded history</button>}
       <div className="library-actions">
-        <button className="outline-button" onClick={() => { setBaseline(selectedExercise); setOriginalName(selectedExercise.name); setEditing({ ...selectedExercise }); setTagText((selectedExercise.tags || []).join(',')); setError('') }}>Edit exercise</button>
-        <DetailView title="Manage exercise" trigger="More actions" closeOnAction><div className="management-actions"><button className="outline-button" onClick={() => { const { id: _id, archived: _archived, ...copy } = selectedExercise; setBaseline(empty); setOriginalName(null); setEditing({ ...copy, name: `${copy.name} variant` }); setTagText((copy.tags || []).join(',')); setError('') }}>Create variant</button>
+        <button className="outline-button" onClick={() => { setBaseline(selectedExercise); setOriginalName(selectedExercise.name); setEditing({ ...selectedExercise }); initializeFields(selectedExercise); setError('') }}>Edit exercise</button>
+        <DetailView title="Manage exercise" trigger="More actions" closeOnAction><div className="management-actions"><button className="outline-button" onClick={() => { const { id: _id, archived: _archived, ...copy } = selectedExercise; setBaseline(empty); setOriginalName(null); setEditing({ ...copy, name: `${copy.name} variant` }); initializeFields(copy); setError('') }}>Create variant</button>
         <button className="outline-button" onClick={() => setReviewing(true)}>Review similar exercises</button>
          <button className="outline-button" onClick={() => onSave(exercises.map(item => item === selectedExercise ? { ...item, archived: !item.archived } : item))}>{selectedExercise.archived ? 'Unarchive' : 'Archive'}</button>
          {onDelete && <button className="outline-button danger-action" onClick={() => onDelete(selectedExercise)}>Delete exercise permanently</button>}</div></DetailView>

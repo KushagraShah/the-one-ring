@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test'
-import { openWorkoutHarness, workoutTestBackup, workoutTestId } from './workout-test-backend'
+import { openWorkoutHarness, selectActivityPeriod, workoutTestBackup, workoutTestId } from './workout-test-backend'
 
 function largeLibrary() {
   const backup = workoutTestBackup()
@@ -56,7 +56,7 @@ test('cycle member paging, selected-page reopening and filtered final choice pre
   const backend = await openWorkoutHarness(page, backup)
   await page.getByRole('button', { name: 'Build routine', exact: true }).click()
   await page.getByRole('button', { name: 'Actions for Legacy press cycle', exact: true }).click()
-  await page.getByRole('dialog', { name: 'Actions for Legacy press cycle', exact: true }).getByRole('button', { name: 'Edit cycle', exact: true }).click()
+  await page.getByRole('menu', { name: 'Actions for Legacy press cycle', exact: true }).getByRole('menuitem', { name: 'Edit cycle', exact: true }).click()
   const editor = page.getByRole('dialog', { name: 'Edit exercise cycle', exact: true })
   const trigger = editor.getByRole('button', { name: 'Variant 1', exact: true })
   await trigger.click()
@@ -72,10 +72,9 @@ test('cycle member paging, selected-page reopening and filtered final choice pre
   await expect(choices.locator('.choice-list button')).toHaveCount(1)
   await choices.getByRole('button', { name: `${last.name} · ${last.equipment}`, exact: true }).click()
   await editor.getByRole('button', { name: 'Apply to routine draft', exact: true }).click()
-  const actions = page.getByRole('dialog', { name: 'Actions for Legacy press cycle', exact: true })
   await expect(editor).toHaveCount(0)
-  await expect(actions).toBeVisible()
-  await actions.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Actions for Legacy press cycle', exact: true })).toBeFocused()
   await page.getByRole('button', { name: 'Save changes', exact: true }).click()
   await expect.poll(() => backend.routine().rotations![0].options[0]).toBe(last.id)
 })
@@ -86,17 +85,20 @@ test('Activity exercise filter bounds a library-sized list and reaches the filte
   backup.data.workouts = [{ id: workoutTestId(2000), day: 'Final variant evidence', date: '2026-01-01', exercises: [{ name: last.name, exerciseId: last.id, skipped: false, sets: [{ weight: '5', reps: '8', done: true }] }] }]
   await openWorkoutHarness(page, backup)
   await page.getByRole('button', { name: 'Activity', exact: true }).click()
-  const trigger = page.getByRole('button', { name: 'Exercise', exact: true })
+  await selectActivityPeriod(page)
+  await page.getByRole('button', { name: 'Filters', exact: true }).click()
+  const trigger = page.getByRole('button', { name: 'Filter exercise', exact: true })
   await trigger.click()
-  const choices = page.getByRole('dialog', { name: 'Exercise', exact: true })
+  const choices = page.getByRole('dialog', { name: 'Filter exercise', exact: true })
   await expect(choices.locator('.choice-list button')).toHaveCount(40)
   await choices.getByRole('button', { name: 'Next page', exact: true }).click()
   await choices.getByLabel('Filter options', { exact: true }).fill(last.name)
   await expect(choices.getByRole('status')).toHaveText('1 option · Page 1 of 1')
-  await choices.getByRole('button', { name: `${last.name} · ${last.equipment}`, exact: true }).click()
+  await choices.getByRole('button', { name: last.name, exact: true }).click()
   await expect(trigger).toBeFocused()
-  await expect(page.locator('.history-button')).toHaveCount(1)
-  await expect(page.locator('.history-button')).toContainText('Final variant evidence')
+  await page.getByRole('dialog', { name: 'Activity filters', exact: true }).getByRole('button', { name: 'Show results', exact: true }).click()
+  await expect(page.locator('.activity-workout-table tbody tr')).toHaveCount(1)
+  await expect(page.locator('.activity-workout-table')).toContainText('Final variant evidence')
 })
 
 test('shared choice pagination keeps groups, disabled options, no-op selection and native dialog focus', async ({ page }) => {

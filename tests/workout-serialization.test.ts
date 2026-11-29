@@ -10,7 +10,7 @@ const exerciseId = '10000000-0000-4000-8000-000000000001'
 function fixture(): Backup {
   const exercise = { id: exerciseId, name: 'Press "é"', equipment: 'Machine\nA', sets: '3 × 8', note: undefined }
   const days = [{ name: 'Push', subtitle: '', exercises: [exercise] }]
-  return { version: 2, data: { completed: [], skippedDays: [],
+  return { version: 3, data: { completed: [], skippedDays: [],
     workouts: [{ id: '20000000-0000-4000-8000-000000000001', day: 'Push', date: '2025-12-31T12:00:00Z', exercises: [
       { id: '30000000-0000-4000-8000-000000000001', name: exercise.name, exerciseId, skipped: false,
         sets: Array.from({ length: 3 }, () => ({ weight: '20', reps: '8', done: true })) },
@@ -20,9 +20,8 @@ function fixture(): Backup {
 const settle = () => new Promise<void>(resolve => setImmediate(resolve))
 
 test('serialized projection exactly equals detached public records, including JSON normalization and sessions', () => {
-  for (const version of [1, 2] as const) for (const session of [true, false]) {
+  for (const session of [true, false]) {
     const snapshot = fixture()
-    snapshot.version = version
     if (!session) snapshot.data.session = null
     parseBackup(JSON.stringify(snapshot))
     const detached = workspaceDocuments(snapshot)

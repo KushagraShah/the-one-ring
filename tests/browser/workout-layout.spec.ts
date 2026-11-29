@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from '@playwright/test'
-import { openWorkoutHarness, workoutTestBackup } from './workout-test-backend'
+import { customizeSets, openFinish, openWorkoutHarness, selectActivityPeriod, workoutTestBackup } from './workout-test-backend'
 
 for (const viewport of [{ width: 320, height: 844 }, { width: 360, height: 800 }, { width: 390, height: 500 }, { width: 1440, height: 900 }]) {
   test(`workout entry and routine actions remain reachable at ${viewport.width}×${viewport.height}`, async ({ page }, info) => {
@@ -13,6 +13,11 @@ for (const viewport of [{ width: 320, height: 844 }, { width: 360, height: 800 }
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await page.getByRole('button', { name: 'Start workout', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Customize sets', exact: true })).toHaveAttribute('aria-expanded', 'false')
+    await expectEditorToFit(page.locator('.result-editor'))
+    await customizeSets(page)
+    await expect(page.getByLabel('Reps', { exact: true })).toHaveCount(3)
+    await expectEditorToFit(page.locator('.result-editor'))
     for (const input of await page.locator('.result-editor input').all()) {
       const bounds = await input.boundingBox()
       expect(bounds?.height).toBeGreaterThanOrEqual(44)
@@ -26,14 +31,14 @@ for (const viewport of [{ width: 320, height: 844 }, { width: 360, height: 800 }
     const previous = page.locator('.previous')
     const editor = page.locator('.result-editor')
     expect(await setup.evaluate((element, next) => Boolean(element.compareDocumentPosition(next!) & Node.DOCUMENT_POSITION_FOLLOWING), await previous.elementHandle())).toBe(true)
-    expect(await previous.evaluate((element, next) => Boolean(element.compareDocumentPosition(next!) & Node.DOCUMENT_POSITION_FOLLOWING), await editor.elementHandle())).toBe(true)
+    expect(await editor.evaluate((element, next) => Boolean(element.compareDocumentPosition(next!) & Node.DOCUMENT_POSITION_FOLLOWING), await setup.elementHandle())).toBe(true)
     const save = page.getByRole('button', { name: 'Save log', exact: true })
     await save.scrollIntoViewIfNeeded()
     await save.click({ trial: true })
     await page.screenshot({ path: info.outputPath('session.png'), animations: 'disabled' })
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    const finish = page.getByRole('button', { name: 'Finish early', exact: true })
-    await finish.click()
+    const finish = page.getByRole('button', { name: 'End workout', exact: true })
+    await openFinish(page)
     const dialog = page.getByRole('dialog', { name: 'Finish workout?', exact: true })
     await expectConfirmationActionsToFit(dialog)
     await dialog.getByRole('button', { name: 'Return to workout', exact: true }).click()
@@ -56,6 +61,7 @@ test('workout controls remain usable with simulated 200 percent text enlargement
   await page.getByRole('button', { name: 'Explore the demo' }).click()
   await page.locator('.app-strip:visible').getByRole('button', { name: 'Workouts', exact: true }).click()
   await page.getByRole('button', { name: 'Start workout', exact: true }).click()
+  await customizeSets(page)
   // Capture computed sizes first so nested elements grow once, without compounding inheritance.
   // This exercises text reflow; physical browser zoom and native keyboards are separate checks.
   await page.evaluate(() => {
@@ -69,17 +75,20 @@ test('workout controls remain usable with simulated 200 percent text enlargement
   const save = page.getByRole('button', { name: 'Save log', exact: true })
   await save.scrollIntoViewIfNeeded()
   await save.click({ trial: true })
-  const finish = page.getByRole('button', { name: 'Finish early', exact: true })
-  await finish.click()
+  await openFinish(page)
   const dialog = page.getByRole('dialog', { name: 'Finish workout?' })
   await dialog.getByRole('button', { name: 'Return to workout', exact: true }).click()
   await expect(reps).toHaveValue('8')
 })
 
 async function expectEditorToFit(editor: Locator) {
+  // Measure final control geometry after the Customize sets reveal finishes.
+  await editor.evaluate(async element => {
+    await Promise.all(element.getAnimations({ subtree: true }).map(animation => animation.finished))
+  })
   const layout = await editor.evaluate(element => {
     const bounds = element.getBoundingClientRect()
-    const parts = [...element.querySelectorAll<HTMLElement>('fieldset,legend,label,input,textarea,button,.result-editor-shared,.result-editor-patterns,.result-editor-actions,.result-editor-summary,.result-editor-error')]
+    const parts = [...element.querySelectorAll<HTMLElement>('fieldset,legend,label,input,textarea,button,.result-editor-set,.result-set-summary,.result-set-summary li,.result-editor-shared,.result-editor-patterns,.result-editor-actions,.result-editor-summary,.result-editor-error')]
     return {
       viewport: innerWidth, left: bounds.left, right: bounds.right,
       parts: parts.map(part => {
@@ -144,29 +153,39 @@ for (const viewport of [{ width: 320, height: 844 }, { width: 390, height: 500 }
     await page.setViewportSize(viewport)
     await openWorkoutHarness(page)
     await page.getByRole('button', { name: 'Start workout', exact: true }).click()
-    await enlargeText(page)
     const editor = page.locator('.result-editor')
+    await enlargeText(page)
+    await expect(editor.getByLabel('Set summary')).toBeVisible()
+    await expectEditorToFit(editor)
+    await customizeSets(page)
+    await enlargeText(page)
+    // Defaults are valid now; explicitly introduce an invalid value to retain error reflow coverage.
+    await editor.getByLabel('Reps', { exact: true }).first().fill('0')
     await expectEditorToFit(editor)
     await page.screenshot({ path: info.outputPath('text200-session.png'), fullPage: true, animations: 'disabled' })
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     await editor.getByRole('button', { name: 'Save log', exact: true }).click()
+    await enlargeText(page)
     await expect(editor.locator('.result-editor-summary')).toBeVisible()
+    await expect(editor.locator('[data-result-field="reps-0"]')).toBeFocused()
+    await expect(editor.locator('[data-result-field="reps-0"]')).toHaveAttribute('aria-invalid', 'true')
     await expectEditorToFit(editor)
     const weights = editor.getByLabel('Weight (kg)', { exact: true })
-    await weights.first().fill('20')
-    await editor.getByRole('button', { name: 'Apply first set weight to all', exact: true }).click()
+    await editor.getByLabel('Shared weight (kg)', { exact: true }).fill('20')
     for (const weight of await weights.all()) await expect(weight).toHaveValue('20')
     await editor.getByRole('button', { name: '12 / 10 / 8', exact: true }).click()
+    await page.getByRole('dialog', { name: 'Please confirm', exact: true }).getByRole('button', { name: 'Replace reps', exact: true }).click()
     await expect(editor.getByLabel('Reps', { exact: true }).nth(2)).toHaveValue('8')
     await editor.getByRole('button', { name: 'Add set', exact: true }).click()
     await expect(editor.getByRole('group', { name: 'Set 4', exact: true })).toBeVisible()
+    await enlargeText(page)
     await expectEditorToFit(editor)
     await editor.getByRole('button', { name: 'Remove set 4', exact: true }).click()
     await expect(editor.getByRole('group', { name: 'Set 4', exact: true })).toHaveCount(0)
     await editor.getByLabel('Note', { exact: false }).fill('Text enlargement retains the complete log')
-    const finish = page.getByRole('button', { name: 'Finish early', exact: true })
+    const finish = page.getByRole('button', { name: 'End workout', exact: true })
     for (const dismissal of ['Return', 'Escape']) {
-      await finish.click()
+      await openFinish(page)
       const dialog = page.getByRole('dialog', { name: 'Finish workout?', exact: true })
       await enlargeText(page)
       await expectConfirmationActionsToFit(dialog)
@@ -199,15 +218,16 @@ test('long exercise names and setup keep entry and finish reachable on a short p
   routine.days[0].exercises[0] = { ...routine.days[0].exercises[0], name, note }
   await openWorkoutHarness(page, backup)
   await page.getByRole('button', { name: 'Start workout', exact: true }).click()
-  await expect(page.locator('.exercise-name strong')).toHaveText(name)
+  await expect(page.locator('.exercise-name h1')).toHaveText(name)
   await expect(page.locator('.setup-panel')).toContainText('Setup reminder 12')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await customizeSets(page)
   await page.getByLabel('Reps', { exact: true }).first().fill('8')
   const save = page.getByRole('button', { name: 'Save log', exact: true })
   await save.scrollIntoViewIfNeeded()
   await save.click({ trial: true })
   await page.screenshot({ path: info.outputPath('long-session.png'), animations: 'disabled' })
-  await page.getByRole('button', { name: 'Finish early', exact: true }).click()
+  await openFinish(page)
   const finish = page.getByRole('dialog', { name: 'Finish workout?' })
   await finish.getByRole('button', { name: 'Return to workout', exact: true }).click()
   await expect(page.getByLabel('Reps', { exact: true }).first()).toHaveValue('8')
@@ -226,18 +246,19 @@ async function expectPickerDismissalToRestoreFocus(page: Page, picker: Locator, 
   }
 }
 
-test('Activity picker restores focus on Escape and Close and respects the chosen exercise dialog', async ({ page }) => {
+test('Activity picker restores focus on Escape, Close and choosing an inline exercise', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 844 })
   await openWorkoutHarness(page)
   await page.getByRole('button', { name: 'Activity', exact: true }).click()
+  await page.getByRole('button', { name: 'Exercises', exact: true }).click()
   const picker = page.getByRole('button', { name: 'Choose an exercise', exact: true })
   await expectPickerDismissalToRestoreFocus(page, picker)
   await picker.click()
   await page.getByRole('dialog', { name: 'Choose an exercise', exact: true }).getByRole('button', { name: /Harness press A/ }).click()
-  const history = page.getByRole('dialog', { name: 'Harness press A', exact: true })
+  const history = page.locator('.exercise-progress')
   await expect(history).toBeVisible()
-  // Let the closing Sheet's restoration callback run before checking the new modal.
-  expect(await history.evaluate(element => new Promise<boolean>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(element.contains(document.activeElement))))))).toBe(true)
+  await expect(history.getByRole('button', { name: 'Harness press A', exact: true })).toBeFocused()
+  await expect(history.getByRole('button', { name: 'History', exact: true })).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('historical heading and Activity picker reflow after closing correction at 320px with 200 percent text', async ({ page }, info) => {
@@ -253,21 +274,26 @@ test('historical heading and Activity picker reflow after closing correction at 
   }]
   await openWorkoutHarness(page, backup)
   await page.getByRole('button', { name: 'Activity', exact: true }).click()
-  await page.locator('.history-card').filter({ hasText: title }).click()
-  const edit = page.locator('.review-exercise').getByRole('button', { name: 'Edit', exact: true })
+  await selectActivityPeriod(page)
+  await page.locator('.activity-workout-table').getByRole('link').filter({ hasText: title }).click()
+  await page.getByRole('button', { name: 'Edit workout', exact: true }).click()
+  const edit = page.getByRole('button', { name: `Edit result 1, ${exercise.name}`, exact: true })
   await edit.click()
-  const dialog = page.getByRole('dialog', { name: `Edit ${exercise.name}`, exact: true })
+  const dialog = page.getByRole('dialog', { name: `Edit ${exercise.name} in workout draft`, exact: true })
+  await customizeSets(page)
   await enlargeText(page)
   await expectEditorToFit(dialog.locator('.result-editor'))
   await dialog.getByRole('button', { name: 'Cancel edit', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   await expect(edit).toBeFocused()
+  await page.locator('.workout-correction').getByRole('button', { name: 'Cancel', exact: true }).click()
   const heading = page.getByRole('heading', { name: title, exact: true })
   expect(await heading.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
   await heading.scrollIntoViewIfNeeded()
   await page.screenshot({ path: info.outputPath('text200-review-after-correction.png'), animations: 'disabled' })
-  await page.getByRole('button', { name: '← Back', exact: true }).click()
+  await page.getByRole('button', { name: '← Back to workouts', exact: true }).click()
+  await page.getByRole('button', { name: 'Exercises', exact: true }).click()
   await enlargeText(page)
   const picker = page.getByRole('button', { name: 'Choose an exercise', exact: true })
   await picker.scrollIntoViewIfNeeded()

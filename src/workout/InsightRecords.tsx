@@ -102,15 +102,16 @@ const pageSize = 10
 export function InsightRecords({ points, heading, unit, onSelect, selected, paused }: { points: InsightPoint[]; heading: string; unit: string; onSelect?: (index: number) => void; selected?: number | null; paused?: boolean }) {
   const [page, setPage] = useState(0)
   const [open, setOpen] = useState(false)
+  const scroll = useRef(0)
   const pages = Math.max(1, Math.ceil(points.length / pageSize))
   const current = Math.min(page, pages - 1)
   const start = current * pageSize
   const rows = points.slice().reverse().slice(start, start + pageSize)
   if (!points.length) return null
-  return <div className="chart-results"><button className="text-button" onClick={() => setOpen(true)}>View {points.length} recorded values</button>{open && !paused && <Sheet title={`${heading}: recorded values`} onClose={() => setOpen(false)}>
+  return <div className="chart-results"><button className="text-button" onClick={() => setOpen(true)}>View {points.length} recorded values</button>{open && !paused && <Sheet title={`${heading}: recorded values`} onClose={() => setOpen(false)} scrollPosition={scroll}>
     <table className="result-table"><thead><tr><th scope="col">Date</th><th scope="col">{heading}</th><th scope="col">Result and workout</th></tr></thead><tbody>{rows.map((point, index) => {
       const key = pointKey(point)
-      return <tr key={key}><td>{onSelect ? <button className="chart-point" aria-pressed={selected === points.length - start - index - 1} onClick={() => { onSelect(points.length - start - index - 1); setOpen(false) }}>{insightDateLabel(point.date)}</button> : insightDateLabel(point.date)}</td><td>{point.value} {unit}{point.detail && <small>{point.detail}</small>}</td><td>{point.exercise && <span>{point.exercise.skipped ? 'Skipped' : formatResult(point.exercise.sets, point.exercise.cardio) || 'Not completed'}</span>} {point.open ? <a href="#workout" data-occurrence={point.ref && occurrenceKey(point.ref)} data-history-focus={`${heading}-${key}`} onClick={event => { event.preventDefault(); setOpen(false); point.open?.() }}>Workout</a> : <span>Workout link unavailable</span>}</td></tr>
+      return <tr key={key}><td>{onSelect ? <button className="chart-point" aria-pressed={selected === points.length - start - index - 1} onClick={() => { onSelect(points.length - start - index - 1); setOpen(false) }}>{insightDateLabel(point.date)}</button> : insightDateLabel(point.date)}</td><td>{point.value} {unit}{point.detail && <small>{point.detail}</small>}</td><td>{point.exercise && <span>{point.exercise.skipped ? 'Skipped' : formatResult(point.exercise.sets, point.exercise.cardio) || 'Not completed'}</span>} {point.open ? <a href="#workout" data-occurrence={point.ref && occurrenceKey(point.ref)} data-history-focus={`${heading}-${key}`} onClick={event => { event.preventDefault(); point.open?.() }}>Workout</a> : <span>Workout link unavailable</span>}</td></tr>
     })}</tbody></table>
     {pages > 1 && <div><button className="outline-button" type="button" disabled={current === 0} onClick={() => setPage(current - 1)}>Previous page</button> <span>Page {current + 1} of {pages}</span> <button className="outline-button" type="button" disabled={current === pages - 1} onClick={() => setPage(current + 1)}>Next page</button></div>}
   </Sheet>}</div>

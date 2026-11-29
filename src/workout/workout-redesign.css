@@ -24,7 +24,7 @@
 .session-top .outline-button{padding:8px 10px;min-height:44px}
 .session-strip{display:flex;align-items:center;gap:8px;margin-bottom:10px}
 .session-layout{grid-template-columns:minmax(0,1fr);max-width:760px}
-.exercise-card{overflow:visible}
+.exercise-card{min-width:0;overflow:visible}
 @media(max-width:760px){
   /* The later shared .exercise-card rule clips overflow and traps sticky positioning. */
   .app-shell[data-theme=workout] .session-layout .exercise-card.open{overflow:visible}
@@ -265,6 +265,8 @@ button:is(.recent-result,.context-history-row,.evidence-row){cursor:pointer}
 .cycle-manager-row{flex-wrap:nowrap;align-items:flex-start}
 .cycle-manager-row>div{flex:1}
 .cycle-choice-heading{display:flex;align-items:center;gap:6px}
+.cycle-choice-heading strong{min-width:0;overflow-wrap:anywhere}
+.cycle-choice .outline-button{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .cycle-choice .cycle-selection-status{font-size:12px;color:#b8c9bf;margin:6px 0}
 .cycle-manager,.builder-day{animation:workout-panel-reveal 160ms ease-out}
 @keyframes workout-panel-reveal{from{opacity:.65;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}

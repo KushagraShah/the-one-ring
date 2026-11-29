@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test'
-import { openWorkoutHarness, workoutTestBackup, workoutTestId } from './workout-test-backend'
+import { customizeSets, openFinish, openWorkoutHarness, selectActivityPeriod, workoutTestBackup, workoutTestId } from './workout-test-backend'
 
 async function textContrast(element: Locator) {
   return element.evaluate(node => {
@@ -26,26 +26,30 @@ test('result errors meet text contrast and cancelling finish returns keyboard fo
   await page.setViewportSize({ width: 390, height: 500 })
   await openWorkoutHarness(page)
   await page.getByRole('button', { name: 'Start workout', exact: true }).click()
+  await customizeSets(page)
+  await page.getByRole('textbox', { name: 'Reps', exact: true }).first().fill('0')
   await page.getByRole('button', { name: 'Save log', exact: true }).click()
   const error = page.locator('.result-editor-error').first()
   await expect(error).toBeVisible()
   expect(await textContrast(error)).toBeGreaterThanOrEqual(4.5)
   expect(await textContrast(page.locator('.result-editor-summary'))).toBeGreaterThanOrEqual(4.5)
-  const finish = page.getByRole('button', { name: 'Finish early', exact: true })
-  await finish.click()
+  const finish = page.getByRole('button', { name: 'End workout', exact: true })
+  await openFinish(page)
   const confirmation = page.getByRole('dialog', { name: 'Finish workout?', exact: true })
   await confirmation.getByRole('button', { name: 'Return to workout', exact: true }).click()
   await expect(confirmation).toHaveCount(0)
   await expect(finish).toBeFocused()
-  await page.keyboard.press('Tab')
-  await expect(page.getByRole('button', { name: 'Cancel workout', exact: true })).toBeFocused()
-  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByRole('menuitem', { name: 'Finish early', exact: true })).toBeFocused()
+  await page.keyboard.press('ArrowDown')
+  await expect(page.getByRole('menuitem', { name: 'Cancel workout', exact: true })).toBeFocused()
+  await page.keyboard.press('ArrowUp')
   await page.keyboard.press('Enter')
   await expect(confirmation).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(confirmation).toHaveCount(0)
   await expect(finish).toBeFocused()
-  await finish.click()
+  await openFinish(page)
   await confirmation.getByRole('button', { name: 'Finish workout', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Workout closed', exact: true })).toBeVisible()
   await expect(finish).toHaveCount(0)
@@ -71,25 +75,23 @@ test('phone workout navigation keeps four touch-sized controls in one row after 
   }
 })
 
-test('aggregate contributors use wrapping touch-sized controls with a visible keyboard focus at phone and desktop sizes', async ({ page }) => {
+test('workout contributors use wrapping touch-sized links with a visible keyboard focus at phone and desktop sizes', async ({ page }) => {
   const backup = workoutTestBackup()
   const exercise = backup.library![0]
   backup.data.workouts = [{ id: workoutTestId(3000), day: 'A long saved workout day label that wraps naturally', date: '2026-01-01', exercises: [{ name: exercise.name, exerciseId: exercise.id, skipped: false, sets: [{ weight: '5', reps: '8', done: true }] }] }]
   await openWorkoutHarness(page, backup)
   await page.getByRole('button', { name: 'Activity', exact: true }).click()
+  await selectActivityPeriod(page)
   for (const viewport of [{ width: 320, height: 844 }, { width: 360, height: 800 }, { width: 390, height: 500 }, { width: 1440, height: 900 }]) {
     await page.setViewportSize(viewport)
-    await page.getByRole('button', { name: 'View evidence for Current period: workouts', exact: true }).click()
-    const evidence = page.getByRole('dialog', { name: 'Current period: workouts', exact: true })
-    const contributor = evidence.locator('.review-exercise > button')
+    const contributor = page.locator('.activity-workout-table').getByRole('link')
     await expect(contributor).toHaveCount(1)
     const style = await contributor.evaluate(element => {
       const computed = getComputedStyle(element)
-      return { height: element.getBoundingClientRect().height, radius: Number.parseFloat(computed.borderRadius), whiteSpace: computed.whiteSpace, fits: element.scrollWidth <= element.clientWidth }
+      return { height: element.getBoundingClientRect().height, whiteSpace: computed.whiteSpace, fits: element.scrollWidth <= element.clientWidth }
     })
     expect(style.height).toBeGreaterThanOrEqual(44)
-    expect(style.radius).toBeGreaterThanOrEqual(6)
-    expect(style.whiteSpace).toBe('normal')
+    expect(style.whiteSpace).toMatch(/^(normal|pre-wrap)$/)
     expect(style.fits).toBe(true)
     await contributor.focus()
     await page.keyboard.press('Tab')
@@ -97,6 +99,11 @@ test('aggregate contributors use wrapping touch-sized controls with a visible ke
     await expect(contributor).toBeFocused()
     expect(await contributor.evaluate(element => Number.parseFloat(getComputedStyle(element).outlineWidth))).toBeGreaterThanOrEqual(2)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    await evidence.getByRole('button', { name: 'Close', exact: true }).click()
+    await contributor.click()
+    await expect(page.locator('#workout-review-heading')).toHaveText(backup.data.workouts[0].day)
+    await expect(page.locator('.activity-results-table')).toContainText(exercise.name)
+    await expect(page.locator('.activity-results-table')).toContainText('5 kg')
+    await page.getByRole('button', { name: '← Back to workouts', exact: true }).click()
+    await expect(contributor).toBeFocused()
   }
 })

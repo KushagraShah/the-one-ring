@@ -11,7 +11,7 @@ const owner = '10000000-0000-4000-8000-000000000001'
 function fixture(): Backup {
   const exercise = { id: owner, name: 'Press é 漢 😀', equipment: 'Custom', sets: '03 × unknown', classification: { muscle: 'Chest', form: 'Press', equipment: 'Machine' } }
   const days = [{ name: 'Push', subtitle: '', exercises: [exercise] }]
-  return { version: 2, data: { completed: [], workouts: [{ id: '20000000-0000-4000-8000-000000000001', day: 'Push', date: '2025-12-31', exercises: [{ name: 'Legacy unresolved', skipped: false, sets: [{ weight: 'bodyweight', reps: 'unknown', done: false }], cardio: { duration: 'raw legacy', speed: '', incline: '', done: false } }] }], session: { day: 'Push', exercises: [exercise], entries: { [exercise.name]: [{ weight: '', reps: '00', done: false }] }, skipped: [], warmups: [] } }, warmupItems: [], days, library: [exercise], routines: { active: 'initial', routines: [{ id: 'initial', name: 'Main', days, completed: [] }] } }
+  return { version: 3, data: { completed: [], workouts: [{ id: '20000000-0000-4000-8000-000000000001', day: 'Push', date: '2025-12-31', exercises: [{ name: 'Legacy unresolved', skipped: false, sets: [{ weight: 'bodyweight', reps: 'unknown', done: false }], cardio: { duration: 'raw legacy', speed: '', incline: '', done: false } }] }], session: { day: 'Push', exercises: [exercise], entries: { [exercise.name]: [{ weight: '', reps: '00', done: false }] }, skipped: [], warmups: [] } }, warmupItems: [], days, library: [exercise], routines: { active: 'initial', routines: [{ id: 'initial', name: 'Main', days, completed: [] }] } }
 }
 function records(documents: Document[]): Record<string, StoredDocument> {
   return Object.fromEntries(documents.map(document => [`${document.kind}/${document.id}`, { ...document, revision: 7, generation: 0, dirty: false }]))
@@ -115,10 +115,9 @@ test('configured loads detach and normalize responses from substituted REST meth
 
 test('owned SDK decoding matches public JSON normalization for unknown fields, raw values, markers and first saves', async () => {
   await withRpc(async (client, writes, setRead) => {
-    for (const marker of [undefined, 1, '2', 3]) {
+    for (const marker of [WORKOUT_HISTORY_FORMAT, String(WORKOUT_HISTORY_FORMAT)]) {
       const documents = workspaceDocuments(fixture()), settings = documents.find(doc => doc.kind === 'settings')!
-      if (marker === undefined) delete settings.body!.historyFormat
-      else settings.body!.historyFormat = marker
+      settings.body!.historyFormat = marker
       Object.assign(documents.find(doc => doc.kind === 'workout')!.body!, { unknown: JSON.parse('{"negativeZero":-0,"overflow":1e400,"__proto__":{"retained":true},"nested":[{"raw":"000 / unknown"}]}') })
       // Keep overflow and -0 in the actual SDK response rather than normalizing in this test's serializer.
       let text = JSON.stringify({ revision: 7, documents })
@@ -145,14 +144,33 @@ test('owned SDK decoding matches public JSON normalization for unknown fields, r
   })
 })
 
-test('owned SDK loads reject malformed data, duplicates, unsupported markers and invalid responses', async () => {
+test('public and owned SDK loads reject older, future and invalid markers without writing', async () => {
+  await withRpc(async (client, writes, setRead) => {
+    for (const [marker, message] of [
+      [undefined, /incompatible cloud workout format.*older format/i],
+      [1, /incompatible cloud workout format.*older format/i],
+      ['2', /incompatible cloud workout format.*older format/i],
+      [3, /incompatible cloud workout format.*older format/i],
+      [WORKOUT_HISTORY_FORMAT + 1, /app update required/i],
+      ['unknown', /cloud workout format is invalid/i],
+    ] as const) {
+      const documents = workspaceDocuments(fixture()), settings = documents.find(doc => doc.kind === 'settings')!
+      if (marker === undefined) delete settings.body!.historyFormat
+      else settings.body!.historyFormat = marker
+      assert.throws(() => workspaceFromRecords(records(documents)), message)
+      setRead(JSON.stringify({ revision: 7, documents }))
+      await assert.rejects(new OnlineWorkoutStore(client, owner).load(), message)
+    }
+    assert.equal(writes.length, 0)
+  })
+})
+
+test('owned SDK loads reject malformed data, duplicates and invalid responses', async () => {
   await withRpc(async (client, _writes, setRead) => {
     for (const corrupt of [
       (docs: Document[]) => { docs.find(doc => doc.kind === 'workout')!.body!.date = 'invalid' },
       (docs: Document[]) => { (docs.find(doc => doc.kind === 'workout')!.body!.exercises as any[])[0].sets[0].reps = 8 },
       (docs: Document[]) => { docs.find(doc => doc.kind === 'exercise')!.body!.classification = { muscle: 42 } },
-      (docs: Document[]) => { docs.find(doc => doc.kind === 'settings')!.body!.historyFormat = WORKOUT_HISTORY_FORMAT + 1 },
-      (docs: Document[]) => { docs.find(doc => doc.kind === 'settings')!.body!.historyFormat = 'unknown' },
       (docs: Document[]) => { docs.find(doc => doc.kind === 'settings')!.body!.active = 'missing' },
       (docs: Document[]) => { docs.push(docs[0]) },
       (docs: Document[]) => { docs.find(doc => doc.kind === 'exercise')!.body!.id = 'invalid-uuid' },

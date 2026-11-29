@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { openWorkoutHarness, workoutTestBackup, workoutTestExercises, workoutTestId } from './workout-test-backend'
+import { customizeSets, openWorkoutHarness, selectActivityPeriod, workoutTestBackup, workoutTestExercises, workoutTestId } from './workout-test-backend'
 
 const [a, b, c, d] = workoutTestExercises
 type Dismiss = 'Cancel' | 'Close' | 'Escape'
@@ -17,21 +17,24 @@ async function unloadGuarded(page: Page) {
   })
 }
 
-async function openCorrection(page: Page, cardio: boolean) {
+async function openCorrection(page: Page, cardio: boolean, absentNote = false) {
   const backup = workoutTestBackup()
   backup.data.workouts = [{ id: workoutTestId(501), day: 'Dirty baseline record', date: '2026-01-10', exercises: [{
     name: a.name, exerciseId: a.id, skipped: false,
     sets: cardio ? [] : [{ weight: '20', reps: '8', done: true }, { weight: 'bodyweight', reps: 'unknown', done: false }],
     cardio: cardio ? { duration: '10', speed: '0', incline: '', done: true } : { duration: 'Legacy unfinished duration', speed: '', incline: '', done: false },
-    note: 'Opening note',
+    ...(absentNote ? {} : { note: 'Opening note' }),
   }] }]
   const backend = await openWorkoutHarness(page, backup)
   await page.getByRole('button', { name: 'Activity', exact: true }).click()
-  await page.locator('.history-button').filter({ hasText: 'Dirty baseline record' }).click()
-  const review = page.getByLabel(`${a.name}: Recorded result`, { exact: true })
-  await review.getByRole('button', { name: 'Edit', exact: true }).click()
-  const editor = page.getByRole('dialog', { name: `Edit ${a.name}`, exact: true })
+  await selectActivityPeriod(page)
+  await page.locator('.activity-workout-table').getByRole('link').filter({ hasText: 'Dirty baseline record' }).click()
+  await page.getByRole('button', { name: 'Edit workout', exact: true }).click()
+  const review = page.locator('.workout-correction')
+  await review.getByRole('button', { name: `Edit result 1, ${a.name}`, exact: true }).click()
+  const editor = page.getByRole('dialog', { name: `Edit ${a.name} in workout draft`, exact: true })
   await expect(editor).toBeVisible()
+  if (!cardio) await customizeSets(page)
   return { backend, review, editor, input: editor.getByRole('textbox', { name: cardio ? 'Duration (min)' : 'Reps', exact: true }).first(), initial: cardio ? '10' : '8' }
 }
 
@@ -48,6 +51,8 @@ for (const cardio of [false, true]) {
       await dismiss(page, editor, action, 'Cancel edit')
       await expect(editor).toBeHidden()
       await expect(page.getByRole('dialog', { name: 'Please confirm', exact: true })).toBeHidden()
+      await page.locator('.workout-correction').getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect(page.locator('.workout-correction')).toHaveCount(0)
       // The host checks both dirty callbacks and registered recovery drafts on departure.
       await page.getByRole('button', { name: 'Workout', exact: true }).click()
       await expect(page.getByRole('heading', { name: 'Workout.', exact: true })).toBeVisible()
@@ -62,29 +67,37 @@ for (const cardio of [false, true]) {
     await input.fill('19')
     await editor.getByRole('button', { name: 'Cancel edit', exact: true }).click()
     const confirm = page.getByRole('dialog', { name: 'Please confirm', exact: true })
-    await expect(confirm).toContainText('Discard unsaved result changes?')
+    await expect(confirm).toContainText('Discard these unsaved result edits?')
     await confirm.getByRole('button', { name: 'Keep editing', exact: true }).click()
     await expect(input).toHaveValue('19')
     expect(backend.workouts()[0]).toEqual(original)
     // Revert numeric input, change a separate visible field, then save.
     await input.fill(initial)
-    await editor.getByRole('textbox', { name: 'Note Optional', exact: true }).fill('Actual note correction')
+    await editor.getByRole('textbox', { name: 'Note (optional)', exact: true }).fill('Actual note correction')
     await expect.poll(() => unloadGuarded(page)).toBe(true)
-    await editor.getByRole('button', { name: 'Save changes', exact: true }).click()
+    await editor.getByRole('button', { name: 'Keep in workout draft', exact: true }).click()
+    expect(backend.workouts()[0]).toEqual(original)
+    await expect.poll(() => unloadGuarded(page)).toBe(true)
+    await page.locator('.workout-correction').getByRole('button', { name: 'Save changes', exact: true }).click()
     await expect.poll(() => backend.workouts()[0].exercises[0].note).toBe('Actual note correction')
     expect(backend.workouts()[0].exercises[0].sets).toEqual(original.exercises[0].sets)
     expect(backend.workouts()[0].exercises[0].cardio).toEqual(original.exercises[0].cardio)
   })
 
   test(`${cardio ? 'cardio' : 'strength'} fully reverted Save preserves raw flags and permits departure while still open`, async ({ page }) => {
-    const { backend, review, editor, input, initial } = await openCorrection(page, cardio)
+    const { backend, review, editor, input, initial } = await openCorrection(page, cardio, true)
     const original = backend.workouts()[0]
+    expect(original.exercises[0]).not.toHaveProperty('note')
     await input.fill('19')
     await input.fill(initial)
-    await editor.getByRole('button', { name: 'Save changes', exact: true }).click()
+    await editor.getByRole('button', { name: 'Keep in workout draft', exact: true }).click()
+    expect(backend.workouts()[0]).toEqual(original)
+    await review.getByRole('button', { name: 'Save changes', exact: true }).click()
     await expect(editor).toBeHidden()
     expect(backend.workouts()[0]).toEqual(original)
-    await review.getByRole('button', { name: 'Edit', exact: true }).click()
+    await page.getByRole('button', { name: 'Edit workout', exact: true }).click()
+    await review.getByRole('button', { name: `Edit result 1, ${a.name}`, exact: true }).click()
+    if (!cardio) await customizeSets(page)
     await input.fill('19')
     await input.fill(initial)
     await expect.poll(() => unloadGuarded(page)).toBe(false)
@@ -104,7 +117,7 @@ async function openCycle(page: Page, create = false) {
   await page.getByRole('button', { name: 'Build routine', exact: true }).click()
   const title = create ? a.name : 'Legacy press cycle'
   await page.getByRole('button', { name: `Actions for ${title}`, exact: true }).click()
-  await page.getByRole('dialog', { name: `Actions for ${title}`, exact: true }).getByRole('button', { name: create ? 'Make exercise cycle' : 'Edit cycle', exact: true }).click()
+  await page.getByRole('menu', { name: `Actions for ${title}`, exact: true }).getByRole('menuitem', { name: create ? 'Make exercise cycle' : 'Edit cycle', exact: true }).click()
   const editor = page.getByRole('dialog', { name: create ? 'Create exercise cycle' : 'Edit exercise cycle', exact: true })
   await expect(editor).toBeVisible()
   return { backend, editor }
@@ -116,8 +129,7 @@ async function chooseVariant(page: Page, editor: Locator, position: number, name
 }
 
 async function closeActions(page: Page) {
-  const actions = page.getByRole('dialog', { name: /^Actions for / })
-  if (await actions.isVisible()) await actions.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page.getByRole('menu', { name: /^Actions for / })).toHaveCount(0)
 }
 
 for (const create of [false, true]) {
@@ -182,7 +194,7 @@ for (const reverted of [false, true]) test(`${reverted ? 'fully reverted' : 'unt
     await editor.getByRole('checkbox', { name: 'Lower', exact: true }).uncheck()
   }
   await expect.poll(() => unloadGuarded(page)).toBe(false)
-  await expect(editor.getByText(`Remaining after applying: ${b.name} · Machine B → ${c.name} · Machine C → ${a.name} · Machine A`, { exact: true })).toBeVisible()
+  await expect(editor.getByText(`Remaining in this pass: ${b.name} · Machine B → ${c.name} · Machine C → ${a.name} · Machine A`, { exact: true })).toBeVisible()
   await editor.getByRole('button', { name: 'Apply to routine draft', exact: true }).click()
   await expect(editor).toBeHidden()
   await expect(page.getByRole('dialog', { name: 'Please confirm', exact: true })).toBeHidden()

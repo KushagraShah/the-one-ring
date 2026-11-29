@@ -6,7 +6,7 @@ import { parseHabits } from '../src/habits/model'
 import { emptyRecipes, parseRecipeData } from '../src/recipes/model'
 import { WORKSPACE_LIMIT, utf8Bytes } from '../src/backupLimits'
 
-const valid = { version: 1, data: { completed: [], workouts: [], session: null }, warmupItems: [], days: [{ name: 'Push', subtitle: '', exercises: [] }], library: [] }
+const valid = { version: 3, data: { completed: [], workouts: [], session: null }, warmupItems: [], days: [{ name: 'Push', subtitle: '', exercises: [] }], library: [] }
 
 test('all workspace parsers enforce the same UTF-8 byte boundary', () => {
   for (const [data, parse] of [[valid, parseBackup], [{ version: 1, habits: [], entries: [] }, parseHabits], [emptyRecipes(), parseRecipeData]] as const) {
@@ -58,7 +58,10 @@ test('workout byte limits count three-byte characters and surrogate pairs at the
   }
 })
 
-test('valid older backup is accepted', () => { assert.deepEqual(parseBackup(JSON.stringify(valid)), valid) })
+test('valid current backup is accepted', () => { assert.deepEqual(parseBackup(JSON.stringify(valid)), valid) })
+test('older workout backup formats require explicit conversion', () => {
+  for (const version of [1, 2]) assert.throws(() => parseBackup(JSON.stringify({ ...valid, version })), /incompatible.*requires version 3.*conversion/i)
+})
 test('invalid nested workout data is rejected', () => { assert.throws(() => parseBackup(JSON.stringify({ ...valid, data: { ...valid.data, workouts: [{ day: 'Push', date: 'bad', exercises: [] }] } }))) })
 test('invalid exercise links are rejected', () => { assert.throws(() => parseBackup(JSON.stringify({ ...valid, library: [{ name: 'Press', equipment: '', sets: '', video: 'javascript:alert(1)' }] }))) })
 test('library tags and archived state survive backup and validate their types', () => {

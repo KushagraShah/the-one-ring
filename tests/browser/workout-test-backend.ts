@@ -22,7 +22,7 @@ export function workoutTestBackup(): Backup {
     id: workoutTestId(31), name: 'Synthetic routine', days, completed: [], skippedDays: [], cycleHistory: [],
     rotations: [{ id: workoutTestId(41), name: 'Legacy press cycle', primaryDay: 'Upper', complementDay: '', options: [a.id!, b.id!, c.id!], lastPrimaryId: a.id! }],
   }
-  return { version: 2, data: { completed: [], skippedDays: [], workouts: [], session: null }, warmupItems: [], days, library: [a, b, c, d], routines: { active: routine.id, routines: [routine] } }
+  return { version: 3, data: { completed: [], skippedDays: [], workouts: [], session: null }, warmupItems: [], days, library: [a, b, c, d], routines: { active: routine.id, routines: [routine] } }
 }
 
 /** Whole-workspace mock matching the online store's revision and retry protocol. */
@@ -102,4 +102,19 @@ export async function openWorkoutHarness(page: Page, backup = workoutTestBackup(
   await page.locator('.app-strip:visible').getByRole('button', { name: 'Workouts', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Workout.', exact: true })).toBeVisible()
   return backend
+}
+
+export async function selectActivityPeriod(page: Page, period = 'All time') {
+  await page.getByRole('button', { name: 'Activity period', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Activity period', exact: true }).getByRole('button', { name: period, exact: true }).click()
+}
+
+export async function customizeSets(page: Page) {
+  const toggle = page.getByRole('button', { name: 'Customize sets', exact: true })
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
+}
+
+export async function openFinish(page: Page) {
+  await page.getByRole('button', { name: 'End workout', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^Finish( early)?$/ }).click()
 }

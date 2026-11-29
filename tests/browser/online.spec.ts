@@ -4,6 +4,7 @@ import { demoWorkoutBackup } from '../../src/workout/demo'
 import { sampleDays } from '../../src/workout/sampleDays'
 import { workspaceDocuments } from '../../src/workout/workspace'
 import { shiftDate, type Habit, type HabitData } from '../../src/habits/model'
+import { customizeSets } from './workout-test-backend'
 
 const owner = '10000000-0000-4000-8000-000000000001'
 type Document = { kind: string; id: string; body: Record<string, unknown> }
@@ -914,7 +915,7 @@ for (const failure of ['error', 'conflict'] as const) {
     })
     await page.getByRole('button', { name: 'Start workout', exact: true }).click()
     await expect.poll(() => writes).toBe(1)
-    await page.getByRole('button', { name: 'Customize sets', exact: true }).click()
+    await customizeSets(page)
     await page.getByLabel('Weight (kg)', { exact: true }).first().fill('42')
     await page.getByRole('button', { name: 'Exercise cycle · Test cycle' }).click()
     const choice = page.getByRole('dialog', { name: 'Exercise cycle · Test cycle' }).getByRole('button', { name: replacement.name, exact: true })
@@ -1340,7 +1341,7 @@ test('same-app workout save failure exports unconfirmed session sets without ano
   await openApp(page, 'Workouts')
   await page.getByRole('button', { name: 'Start workout', exact: true }).click()
   await expect.poll(() => writes).toBe(1)
-  await page.getByRole('button', { name: 'Customize sets', exact: true }).click()
+  await customizeSets(page)
   await page.getByLabel('Weight (kg)', { exact: true }).first().fill('42')
   release()
   const recovery = page.getByRole('dialog', { name: 'Save recovery' })
@@ -2365,7 +2366,7 @@ test('browse and correct an older workout with readable results', async ({ page 
   await expect(page.locator('.activity-results-table .compact-result').first()).toBeVisible()
   await page.getByRole('button', { name: 'Edit workout', exact: true }).click()
   await page.getByRole('button', { name: /^Edit result 1,/ }).click()
-  await page.getByRole('button', { name: 'Customize sets', exact: true }).click()
+  await customizeSets(page)
   await page.getByLabel('Reps', { exact: true }).first().fill('11')
   await page.getByRole('dialog').getByRole('button', { name: 'Keep in workout draft', exact: true }).click()
   await page.getByRole('button', { name: 'Save changes', exact: true }).click()
@@ -3971,7 +3972,7 @@ test('five-set session draft survives library and finishes as one recorded resul
   await expect.poll(() => backend.records().length).toBeGreaterThan(0)
   await openApp(page, 'Workouts')
   await page.getByRole('button', { name: 'Start workout', exact: true }).click()
-  await page.getByRole('button', { name: 'Customize sets', exact: true }).click()
+  await customizeSets(page)
   await page.getByRole('button', { name: 'Add set', exact: true }).click()
   await page.getByRole('button', { name: 'Add set', exact: true }).click()
   for (let i = 1; i <= 5; i++) await page.getByLabel(`Reps`, { exact: true }).nth(i - 1).fill(String(i + 5))
@@ -4002,7 +4003,7 @@ test('five-set session draft survives library and finishes as one recorded resul
   await page.getByRole('button', { name: 'Edit workout', exact: true }).click()
   await page.getByRole('button', { name: /^Edit result 1,/ }).click()
   const editor = page.getByRole('dialog')
-  await editor.getByRole('button', { name: 'Customize sets', exact: true }).click()
+  await customizeSets(page)
   await expect(editor.getByLabel('Reps', { exact: true })).toHaveCount(5)
   await editor.getByRole('textbox', { name: 'Note (optional)', exact: true }).fill('Corrected note')
   await editor.getByRole('button', { name: 'Keep in workout draft', exact: true }).click()

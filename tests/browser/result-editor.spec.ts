@@ -1,8 +1,9 @@
 import { test, expect } from '@playwright/test'
+import { customizeSets } from './workout-test-backend'
 
 test('variable result editor validates, preserves mixed weights and supports cancel and confirm', async ({ page }) => {
   await page.goto('/tests/browser/result-editor-fixture.html')
-  await page.getByRole('button', { name: 'Customize sets' }).click()
+  await customizeSets(page)
   await page.getByRole('button', { name: 'Add set' }).click()
   await page.getByRole('button', { name: 'Save log' }).click()
   await expect(page.getByLabel('Reps').nth(2)).toBeFocused()
@@ -26,7 +27,7 @@ test('variable result editor validates, preserves mixed weights and supports can
 
 test('applying shared weight requires confirmation before replacing mixed blank and zero weights', async ({ page }) => {
   await page.goto('/tests/browser/result-editor-fixture.html')
-  await page.getByRole('button', { name: 'Customize sets' }).click()
+  await customizeSets(page)
   const weights = page.getByLabel('Weight (kg)', { exact: true })
   await page.getByLabel('Shared weight (kg)', { exact: true }).fill('20')
   await page.getByRole('button', { name: 'Apply shared weight', exact: true }).click()
@@ -43,7 +44,7 @@ test('applying shared weight requires confirmation before replacing mixed blank 
 
 test('removing an earlier historical set retains legacy row provenance and validates changes', async ({ page }) => {
   await page.goto('/tests/browser/result-editor-fixture.html?legacy')
-  await page.getByRole('button', { name: 'Customize sets' }).click()
+  await customizeSets(page)
   await page.getByRole('button', { name: 'Remove set 1', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Remove set', exact: true }).click()
   await expect(page.getByLabel('Weight (kg)', { exact: true }).first()).toHaveValue('bodyweight')
@@ -70,7 +71,7 @@ test('common logging starts with a read-only summary and losslessly folds four c
   await expect(page.getByRole('button', { name: '12 / 10 / 8', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '15 / 12 / 10', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Save log', exact: true })).toBeVisible()
-  await customize.click()
+  await customizeSets(page)
   await expect(customize).toHaveAttribute('aria-expanded', 'true')
   await expect(page.getByLabel('Weight (kg)', { exact: true }).first()).toBeFocused()
   await page.getByRole('button', { name: 'Add set', exact: true }).click()
@@ -89,7 +90,7 @@ test('common logging starts with a read-only summary and losslessly folds four c
   await expect(summary).toContainText('4 sets')
   await expect(summary.locator('li')).toHaveCount(4)
   await expect(summary.locator('li').nth(3)).toContainText('25 kg · 2 reps')
-  await customize.click()
+  await customizeSets(page)
   for (let index = 0; index < 4; index++) {
     await expect(page.getByLabel('Weight (kg)', { exact: true }).nth(index)).toHaveValue(weights[index])
     await expect(page.getByLabel('Reps', { exact: true }).nth(index)).toHaveValue(reps[index])
@@ -103,7 +104,7 @@ test('common logging starts with a read-only summary and losslessly folds four c
 test('Save reveals and focuses an invalid hidden rep field', async ({ page }) => {
   await page.goto('/tests/browser/result-editor-fixture.html')
   const customize = page.getByRole('button', { name: 'Customize sets', exact: true })
-  await customize.click()
+  await customizeSets(page)
   await page.getByLabel('Reps', { exact: true }).nth(1).fill('0')
   await customize.click()
   await expect(page.locator('[data-result-field]')).toHaveCount(0)
@@ -120,7 +121,7 @@ test('historical corrections start folded and preserve raw legacy values on pres
   const customize = page.getByRole('button', { name: 'Customize sets', exact: true })
   await expect(page.locator('[data-result-field]')).toHaveCount(0)
   await expect(page.getByLabel('Set summary')).toContainText('bodyweight kg · unknown reps')
-  await customize.click()
+  await customizeSets(page)
   await customize.click()
   await page.getByRole('button', { name: 'Save log', exact: true }).click()
   const saved = JSON.parse(await page.locator('output').innerText())

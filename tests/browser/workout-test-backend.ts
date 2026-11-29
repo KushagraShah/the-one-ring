@@ -111,7 +111,12 @@ export async function selectActivityPeriod(page: Page, period = 'All time') {
 
 export async function customizeSets(page: Page) {
   const toggle = page.getByRole('button', { name: 'Customize sets', exact: true })
-  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
+  if (await toggle.getAttribute('aria-expanded') === 'false') {
+    await toggle.click()
+    // The disclosure focuses its first field on the next animation frame.
+    // Wait for that focus before an edit can select and type into another field.
+    await expect(page.locator('.result-custom-sets:visible').locator('input, [data-result-field="sets"]').first()).toBeFocused()
+  }
 }
 
 export async function openFinish(page: Page) {

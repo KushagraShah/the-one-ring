@@ -2,6 +2,7 @@ import type { Exercise } from './ExerciseLibrary'
 import type { Backup } from './backup'
 import type { Workout, WorkoutExercise } from './WorkoutSession'
 import type { ExerciseClassification } from './classification'
+import type { Rotation } from './rotations'
 
 type Day = { id?: string; name: string; subtitle: string; exercises: Exercise[] }
 
@@ -33,7 +34,7 @@ export function demoWorkoutBackup(source: Day[], today = new Date()): Backup {
   const library: Exercise[] = []
   const identify = (exercise: Exercise): Exercise => {
     let existing = library.find(item => item.name === exercise.name)
-    if (!existing) { existing = { ...exercise, id: exercise.id || crypto.randomUUID(), classification: exercise.classification ?? (Object.prototype.hasOwnProperty.call(demoTaxonomy, exercise.name) ? demoTaxonomy[exercise.name] : undefined) }; library.push(existing) }
+    if (!existing) { existing = { ...exercise, id: exercise.id || crypto.randomUUID(), kind: exercise.kind || (demoTaxonomy[exercise.name]?.kind === 'cardio' ? 'cardio' : 'strength'), classification: exercise.classification ?? (Object.prototype.hasOwnProperty.call(demoTaxonomy, exercise.name) ? demoTaxonomy[exercise.name] : undefined) }; library.push(existing) }
     return existing
   }
   const days = source.map(day => ({ ...day, id: crypto.randomUUID(), exercises: day.exercises.map(exercise => ({ ...identify(exercise), routineSlotId: crypto.randomUUID() })) }))
@@ -52,8 +53,27 @@ export function demoWorkoutBackup(source: Day[], today = new Date()): Backup {
     }
     return { id: crypto.randomUUID(), day: day.name, dayId: day.id, date: at.toISOString(), routineId: 'initial', routineName: 'My routine', exercises }
   })
+  const rotations: Rotation[] = []
+  const base = library.find(exercise => exercise.name === 'Chest press')
+  const variant = library.find(exercise => exercise.name === 'Independent-arm chest press')
+  const push = days.find(day => day.name === 'Push')
+  if (base?.id && variant?.id && push) {
+    const cycle: Rotation = { id: 'demo-press-cycle', name: 'Chest press variants', primaryDay: push.name, complementDay: '', days: [push.name], options: [base.id, variant.id], lastPrimaryId: base.id, remainingIds: [variant.id] }
+    rotations.push(cycle)
+    // Three authored selector events: one complete pass, then the first choice of this pass.
+    const sessions = workouts.filter(workout => workout.dayId === push.id).slice(0, 3)
+    sessions.forEach((workout, index) => {
+      const chosen = index === 1 ? variant : base
+      const result = workout.exercises.find(exercise => exercise.exerciseId === base.id)
+      if (!result) return
+      Object.assign(result, { name: chosen.name, exerciseId: chosen.id, equipmentSnapshot: chosen.equipment, source: 'cycle', cycleSelectionId: cycle.id, cycleSelectionAt: workout.date })
+      workout.plan = workout.exercises.map(exercise => ({ slotId: exercise.sessionSlotId!, name: exercise.name, exerciseId: exercise.exerciseId, equipment: exercise.equipmentSnapshot || '', ...(exercise === result ? { cycleId: cycle.id, cycleName: cycle.name } : {}) }))
+    })
+  }
   const completed = ['Push']
-  return { version: 3, data: { completed, workouts, session: null }, warmupItems: [], days, library, routines: { active: 'initial', routines: [{ id: 'initial', name: 'My routine', days, completed }] } }
+  const latestPush = workouts.find(workout => workout.day === 'Push')
+  const cycleHistory = latestPush ? [{ id: 'demo-completed-push', at: latestPush.date, type: 'completed' as const, day: 'Push', workoutId: latestPush.id, routineName: 'My routine', daysSnapshot: days.map(day => ({ id: day.id, name: day.name })), completedBefore: [], skippedBefore: [] }] : []
+  return { version: 3, data: { completed, workouts, session: null }, warmupItems: [], days, library, routines: { active: 'initial', routines: [{ id: 'initial', name: 'My routine', days, completed, rotations, cycleHistory }] } }
 }
 
 export function seedDemoWorkouts(storage: Storage, source: Day[], today?: Date) {

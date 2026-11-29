@@ -1,8 +1,9 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { MoreHorizontal } from 'lucide-react'
 
 /** Small action list positioned against its trigger, outside clipping ancestors. */
-export function WorkoutActionMenu({ label, children }: { label: string; children: ReactNode }) {
+export function WorkoutActionMenu({ label, children, iconOnly = true }: { label: string; children: ReactNode; iconOnly?: boolean }) {
   const id = useId()
   const [open, setOpen] = useState(false)
   const [position, setPosition] = useState({ top: 0, left: 0, width: 280, maxHeight: 250, sheet: false })
@@ -54,5 +55,5 @@ export function WorkoutActionMenu({ label, children }: { label: string; children
     window.visualViewport?.addEventListener('scroll', place)
     return () => { cancelAnimationFrame(frame); document.removeEventListener('pointerdown', outside); document.removeEventListener('focusin', focusOutside); document.removeEventListener('keydown', key); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); window.visualViewport?.removeEventListener('resize', place); window.visualViewport?.removeEventListener('scroll', place) }
   }, [open])
-  return <><button ref={trigger} id={`${id}-trigger`} type="button" className="outline-button workout-menu-trigger" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(value => !value)}>{label}</button>{open && createPortal(<div ref={menu} id={id} role="menu" aria-labelledby={`${id}-trigger`} className={`workout-action-menu${position.sheet ? ' workout-action-menu-sheet' : ''}`} style={{ top: position.top, left: position.left, width: position.width, maxHeight: position.maxHeight }} onClick={event => { const button = (event.target as HTMLElement).closest('button'); if (button && !button.disabled) { setOpen(false); if (document.activeElement === button) trigger.current?.focus({ preventScroll: true }) } }}>{children}</div>, trigger.current?.closest('dialog[open]') || document.body)}</>
+  return <><button ref={trigger} id={`${id}-trigger`} type="button" className={`outline-button workout-menu-trigger${iconOnly ? ' workout-menu-icon' : ''}`} aria-label={label} title={iconOnly ? label : undefined} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true) } }} onClick={() => setOpen(value => !value)}>{iconOnly ? <MoreHorizontal size={20} aria-hidden="true"/> : label}</button>{open && createPortal(<div ref={menu} id={id} role="menu" aria-labelledby={`${id}-trigger`} className={`workout-action-menu${position.sheet ? ' workout-action-menu-sheet' : ''}`} style={{ top: position.top, left: position.left, width: position.width, maxHeight: position.maxHeight }} onClick={event => { const button = (event.target as HTMLElement).closest('button'); if (button && !button.disabled) { setOpen(false); if (document.activeElement === button) trigger.current?.focus({ preventScroll: true }) } }}>{children}</div>, trigger.current?.closest('dialog[open]') || document.body)}</>
 }

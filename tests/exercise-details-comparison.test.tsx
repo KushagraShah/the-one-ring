@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { RepComparisonSummary } from '../src/workout/ExerciseDetails'
+import { ExerciseDetails, RepComparisonSummary } from '../src/workout/ExerciseDetails'
 import { compareReps, occurrenceKey, strengthComparisonCandidates, workoutHistory } from '../src/workout/historySelectors'
 import { legacyResultEligible } from '../src/workout/resultRules'
 import { recentPerformances } from '../src/workout/sessionLogic'
@@ -128,4 +128,15 @@ test('one eligible strength occurrence never borrows a cardio-only occurrence fo
   const onlyStrength = strength('9')
   const { canonical, activity } = candidatesForBoth([workout('2026-01-03', cardio()), workout('2026-01-02', onlyStrength), workout('2026-01-01', cardio())])
   for (const candidates of [canonical, activity]) assert.deepEqual(candidates.map(record => record.exercise), [onlyStrength])
+})
+
+test('canonical strength detail has stable setup/history/trends controls and no cardio controls', () => {
+  const exercise = { id: 'press-a', name: 'Chest press', equipment: 'Machine A', sets: '', kind: 'strength' as const, video: 'https://example.com/reference' }
+  const markup = renderToStaticMarkup(<ExerciseDetails inline exercise={exercise} workouts={[workout('2026-01-01', strength('8'))]} onOpenWorkout={() => {}}/>)
+  assert.match(markup, /Library exercise views/)
+  for (const tab of ['Setup', 'History', 'Trends']) assert.ok(markup.includes(`>${tab}</button>`))
+  assert.doesNotMatch(markup, /Cardio metric|Duration \(min\)|View 0 recorded values|Exercise insights|Return to exercise/)
+  assert.match(markup, /target="_blank" rel="noopener noreferrer"/)
+  const invalid = renderToStaticMarkup(<ExerciseDetails inline exercise={{ ...exercise, video: 'javascript:alert(1)' }} workouts={[]}/>)
+  assert.doesNotMatch(invalid, /href="javascript:|Watch reference/)
 })

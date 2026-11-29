@@ -42,3 +42,110 @@
   border-bottom: 1px solid var(--border);
   overflow-wrap: anywhere;
 }
+
+.activity-app { max-width: 960px; min-width: 0; margin-inline: auto; padding-bottom: 1.5rem; }
+.activity-app [hidden], .exercise-context-body [hidden], .exercise-cycle-view [hidden] { display: none !important; }
+.activity-app :is(h1, h2, h3, p) { overflow-wrap: anywhere; }
+.activity-app .page-heading { margin-bottom: .75rem; }
+.activity-app .page-heading h1 { margin: .4rem 0; }
+.activity-path { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem .5rem; font-size: .8rem; line-height: 1.5; padding-block: .5rem; overflow-wrap: anywhere; }
+.activity-path a, .activity-app a, .library-detail a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: .2em; }
+.activity-path a:hover, .activity-app a:hover, .library-detail a:hover { text-decoration-thickness: 2px; }
+.activity-app a:focus-visible, .library-detail a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 2px; }
+.activity-app .activity-back { margin: 0 0 .75rem; min-height: 44px; }
+.activity-app button:is(.back-link, .text-button) { background: transparent; border-color: transparent; color: var(--accent); padding-inline: .25rem; }
+.activity-app button:is(.back-link, .text-button):hover { text-decoration: underline; text-underline-offset: .2em; }
+.activity-app .progress-tabs, .library-status-tabs { flex-wrap: wrap; }
+.activity-app .progress-tabs button, .library-status-tabs button, .exercise-context-body .progress-tabs button { min-height: 44px; transition: background-color 160ms ease-out, color 160ms ease-out; }
+.activity-app .activity-views { margin: 0 0 1rem; border-bottom: 1px solid #3a403d; padding-bottom: .5rem; }
+.activity-toolbar, .activity-secondary-filters, .cycle-filter-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.activity-toolbar { margin: 0 0 1rem; }
+.activity-toolbar label, .activity-secondary-filters label, .cycle-filter-toolbar label { display: grid; gap: .3rem; min-width: 0; font-size: .8rem; color: #c4d0c8; }
+.activity-toolbar label:first-child { flex: 1 1 15rem; }
+.activity-toolbar label:nth-child(2) { flex: 0 1 13rem; }
+.activity-toolbar input, .activity-secondary-filters input { min-height: 44px; width: 100%; padding: .65rem; background: #171c19; color: #eff4f1; border: 1px solid #46514a; border-radius: 6px; }
+.activity-secondary-filters { margin-bottom: 1rem; }
+.activity-secondary-filters label { flex: 1 1 13rem; }
+.activity-app .activity-summary { display: block; width: 100%; min-width: 0; margin: 0 0 .75rem; padding-block: .25rem .75rem; border-bottom: 1px solid #3a403d; font-size: .85rem; line-height: 1.6; }
+.activity-app .activity-summary p { margin: .4rem 0; overflow-wrap: normal; }
+.activity-app .activity-summary strong { display: inline; margin: 0; font-family: inherit; font-size: .95rem; font-weight: 600; line-height: inherit; }
+.activity-app .activity-summary span { font-size: inherit; letter-spacing: normal; }
+.activity-app .activity-summary > p > span { display: inline; }
+.activity-app .activity-summary :is(p, span) { color: #c4d0c8; }
+.activity-app .activity-summary .info-tip { margin-left: .4rem; }
+.app-shell .activity-app .activity-toolbar button.text-button { flex: none; min-height: 44px; margin: 0; padding: .5rem .25rem; border: 0; border-radius: 0; background: transparent; color: var(--accent); font-size: .8rem; font-weight: 400; white-space: nowrap; text-decoration: underline; text-underline-offset: .2em; }
+.activity-app .history-count { font-size: .8rem; color: #b5c4ba; line-height: 1.6; margin-block: .75rem; }
+.activity-app .history-more { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; font-size: .8rem; color: #b5c4ba; }
+.activity-app .ledger-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
+.activity-app .workout-ledger { font-size: .85rem; font-variant-numeric: tabular-nums; min-width: 560px; }
+.activity-app .workout-ledger :is(th, td) { padding: .75rem .65rem; line-height: 1.5; }
+.activity-app .workout-ledger td > a { display: inline-block; min-height: 44px; align-content: center; }
+.activity-app .workout-ledger td > a strong { display: block; color: #eff4f1; font-weight: 600; }
+.activity-app .activity-note-preview { max-width: 15rem; white-space: normal; }
+.activity-app .activity-workout-table td:first-child { min-width: 9rem; }
+.activity-day-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; margin-bottom: 1rem; }
+.activity-day-heading h1 { margin: 0 0 .35rem; font-size: 1.75rem; }
+.activity-day-heading p { margin: 0; color: #b5c4ba; font-size: .85rem; }
+.activity-app .activity-results-table { min-width: 0; table-layout: fixed; }
+.activity-results-table th:first-child { width: 34%; }
+.activity-results-table th:nth-child(2) { width: 36%; }
+.activity-app .activity-results-table .result-table { width: auto; min-width: 0; font-size: .8rem; margin: 0; }
+.activity-app .activity-results-table .result-table td { padding: .15rem .4rem; border: 0; }
+.activity-app .activity-results-table .activity-library-link { display: block; min-height: 32px; font-size: .75rem; }
+.activity-results-table tr.is-highlighted { background: #263b49; }
+.activity-results-table tr:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.activity-app .latest-review > .detail-trigger { margin-top: .75rem; }
+.exercise-view-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; margin-bottom: .75rem; }
+.activity-app .exercise-progress { padding: 0; margin: 0; background: transparent; border: 0; }
+.activity-app .exercise-view-toolbar .progress-picker { display: flex; justify-content: flex-start; gap: .6rem; width: auto; min-width: min(100%, 17rem); max-width: 100%; margin: 0; }
+.exercise-view-toolbar .progress-picker svg { flex: none; }
+.exercise-progress-trends { min-width: 0; }
+.chart-workout-link { display: inline-block; margin-left: .75rem; min-height: 44px; align-content: center; }
+.comparison-summary { display: flex; align-items: center; gap: .4rem; }
+.comparison-summary p { margin: .5rem 0; }
+.comparison-sources { display: flex; flex-wrap: wrap; gap: .5rem 1rem; font-size: .8rem; }
+.comparison-sources a { display: inline-block; min-height: 44px; align-content: center; }
+.activity-app .history-section { margin: 1rem 0; padding: 0; }
+.cycle-filter-toolbar { margin-block: .75rem; }
+.cycle-filter-toolbar label { flex: 1 1 15rem; }
+.activity-app .cycle-coverage-list { list-style: none; margin: .5rem 0; padding: 0; }
+.activity-app .cycle-coverage-list li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; border-bottom: 1px solid #3a403d; padding-block: .75rem; font-size: .85rem; }
+.cycle-coverage-list li span:last-child { color: #c1dbec; white-space: nowrap; font-size: .8rem; }
+.cycle-selection-row a { min-height: 44px; align-content: center; }
+.activity-app .cycle-ledger-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: .75rem 0; border-bottom: 1px solid #3a403d; }
+.activity-app .cycle-ledger-row > span { flex: 1 1 15rem; }
+.library-detail-heading { display: flex; align-items: start; justify-content: space-between; gap: 1rem; }
+.library-detail-heading h1 { margin-top: 0; }
+.library-detail-heading > div > .detail-trigger { min-width: 44px; min-height: 44px; padding: .5rem; }
+.library-detail-heading > div > .detail-trigger > span { display: none; }
+.library-detail-metadata { color: #b5c4ba; font-size: .8rem; line-height: 1.6; margin-top: .25rem; }
+.library-detail .context-history-row { text-decoration: none; color: #eff4f1; }
+.library-detail .context-history-row time { color: var(--accent); text-decoration: underline; text-underline-offset: .2em; }
+.library-detail .exercise-context-body { min-width: 0; }
+.activity-app ::selection, .library-detail ::selection { background: #456983; color: #fff; }
+.activity-app :is(input, textarea) { caret-color: var(--accent); }
+@media (max-width: 600px) {
+  .activity-app .activity-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: .5rem; }
+  .activity-toolbar label:first-child { grid-column: 1 / -1; }
+  .activity-toolbar label:nth-child(2) { grid-column: 1; }
+  .activity-toolbar .activity-filter-trigger { grid-column: 2; padding-inline: .65rem; }
+  .activity-toolbar .choice-trigger { gap: .35rem; padding-inline: .6rem; }
+  .activity-app .activity-workout-table, .activity-app .activity-results-table { display: block; min-width: 0; width: 100%; }
+  .activity-app :is(.activity-workout-table, .activity-results-table) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .activity-app :is(.activity-workout-table, .activity-results-table) tbody { display: block; }
+  .activity-app :is(.activity-workout-table, .activity-results-table) tr { display: grid; grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr); gap: .3rem .75rem; padding: .75rem .25rem; border-bottom: 1px solid #3a403d; }
+  .activity-app :is(.activity-workout-table, .activity-results-table) td { border: 0; padding: 0; min-width: 0; white-space: normal; }
+  .activity-app .activity-workout-table td:first-child { grid-column: 1; grid-row: 1; min-width: 0; }
+  .activity-app .activity-workout-table td:nth-child(3) { grid-column: 2; grid-row: 1; align-content: center; }
+  .activity-app .activity-workout-table td:nth-child(2) { grid-column: 1 / -1; font-size: .75rem; color: #b5c4ba; }
+  .activity-app .activity-workout-table td:nth-child(4) { grid-column: 1 / -1; max-width: none; font-size: .8rem; color: #c4d0c8; }
+  .activity-app .activity-results-table td:nth-child(3) { grid-column: 1 / -1; font-size: .8rem; color: #c4d0c8; }
+  .activity-day-heading h1 { font-size: 1.5rem; }
+  .activity-day-heading .primary { min-height: 44px; }
+  .activity-path { font-size: .75rem; }
+  .activity-app .history-more { gap: .35rem; }
+  .activity-app .history-more button { padding-inline: .65rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .activity-app .progress-tabs button, .library-status-tabs button, .exercise-context-body .progress-tabs button { transition: none; }
+}

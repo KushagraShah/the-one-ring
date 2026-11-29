@@ -1,10 +1,10 @@
-import { DetailView } from '../DetailView'
 import './activity-refinement.css'
+import { DetailView } from '../DetailView'
 import { ChoiceSelect } from '../ChoiceSelect'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useScopedConfirm } from '../AppDialog'
 import type { Workout, WorkoutExercise } from './WorkoutSession'
-import type { Exercise } from './ExerciseLibrary'
+import { ExerciseLibrary, type Exercise, type ExerciseLibraryTarget } from './ExerciseLibrary'
 import { WorkoutReview } from './WorkoutReview'
 import { WorkoutDraftEditor } from './WorkoutDraftEditor'
 import { ResultTable } from './ResultTable'
@@ -13,229 +13,229 @@ import { Insights } from './Insights'
 import { ExerciseProgress } from './ExerciseProgress'
 import { ExerciseCycleCoverage, type ExerciseCycleRoutine, type ExerciseCycleSelection } from './ExerciseCycleCoverage'
 import { formatWorkoutDate, parseWorkoutDate } from './workoutDates'
-import { workoutHistory, occurrenceKey, type OccurrenceRef, type WorkoutRef, type HistoryOrigin, type HistoryTarget } from './historySelectors'
-import { legacyResultEligible } from './resultRules'
-import { inInsightPeriod, useInsightNow } from './insightPeriods'
-import { EvidenceView, HistoryDialog, HistoryNoticeContext } from './InsightRecords'
-import { ExerciseLibrary, type ExerciseLibraryTarget } from './ExerciseLibrary'
-import { filterOccurrences, resultExerciseKey, routineKey } from './occurrenceLedger'
+import { workoutHistory, type OccurrenceRef, type WorkoutRef, type HistoryOrigin, type HistoryTarget } from './historySelectors'
+import { useInsightNow } from './insightPeriods'
+import { resultExerciseKey, routineKey } from './occurrenceLedger'
+import { workoutDatabaseRows } from './activityDatabase'
+import { Sheet } from './Sheet'
+import { InfoTip } from '../InfoTip'
 
 const PAGE_SIZE = 10
-const keyFor = resultExerciseKey
+const notePreview = (workout: Workout) => { const note = workout.exercises.find(exercise => exercise.note)?.note; return note ? note.length > 140 ? `${note.slice(0, 140)}…` : note : '—' }
+type View = 'workouts' | 'exercises' | 'cycles'
+type Route = 'root' | 'workout' | 'result' | 'library'
 type RoutineHistoryItem = { routine: string; routineId?: string; event: CycleEvent }
-type Props = { workouts: Workout[]; library: Exercise[]; cycleHistory: RoutineHistoryItem[]; cycleRoutines?: ExerciseCycleRoutine[]; cycleSelections?: ExerciseCycleSelection[]; openWorkoutId?: string; historyTarget?: HistoryTarget; target?: HistoryTarget & { key: string }; onHistoryReturn?: (origin: HistoryOrigin) => void; onReturn?: (origin: HistoryOrigin) => void; onSaveLibrary?: (library: Exercise[]) => void; onDeleteExercise?: (exercise: Exercise) => void; onSave: (workoutIndex: number, exerciseIndex: number, exercise: WorkoutExercise) => void; onSaveWorkout: (workoutIndex: number, workout: Workout, baseline?: Workout) => boolean | void; onDirty?: (dirty: boolean) => void; revision?: string | number; saveBlockedReason?: string }
+type Position = { scroll: number; focus: HTMLElement | SVGElement | null; focusKey?: string }
+type SourceWorkout = { ref: WorkoutRef | null; detailIndex: number | null; highlight: OccurrenceRef | null }
+type Props = { workouts: Workout[]; library: Exercise[]; cycleHistory: RoutineHistoryItem[]; cycleRoutines?: ExerciseCycleRoutine[]; cycleSelections?: ExerciseCycleSelection[]; openWorkoutId?: string; rootRequest?: number; historyTarget?: HistoryTarget; target?: HistoryTarget & { key: string }; onHistoryReturn?: (origin: HistoryOrigin) => void; onReturn?: (origin: HistoryOrigin) => void; onSaveLibrary?: (library: Exercise[]) => void; onDeleteExercise?: (exercise: Exercise) => void; onSave: (workoutIndex: number, exerciseIndex: number, exercise: WorkoutExercise) => void; onSaveWorkout: (workoutIndex: number, workout: Workout, baseline?: Workout) => boolean | void; onDirty?: (dirty: boolean) => void; revision?: string | number; saveBlockedReason?: string }
 
-export function Activity({ workouts, library, cycleHistory, cycleRoutines, cycleSelections, openWorkoutId, historyTarget: suppliedTarget, target: requestedTarget, onHistoryReturn, onReturn, onSaveLibrary, onDeleteExercise, onSave, onSaveWorkout, onDirty, revision, saveBlockedReason }: Props) {
-  const historyTarget = suppliedTarget || requestedTarget
-  const confirmAction = useScopedConfirm()
+export function Activity({ workouts, library, cycleHistory, cycleRoutines, cycleSelections, openWorkoutId, rootRequest, historyTarget: suppliedTarget, target: requestedTarget, onHistoryReturn, onReturn, onSaveLibrary, onDeleteExercise, onSaveWorkout, onDirty, revision, saveBlockedReason }: Props) {
   const history = workoutHistory
-  const origin = useRef<HistoryOrigin | null>(null)
-  const externalOrigin = useRef<HistoryOrigin | null>(null)
-  const externalDirect = useRef(false)
-  const target = useRef<OccurrenceRef | null>(null)
+  const confirmAction = useScopedConfirm()
+  const historyTarget = suppliedTarget || requestedTarget
+  const [route, setRoute] = useState<Route>('root')
+  const [view, setView] = useState<View>('workouts')
   const [notice, setNotice] = useState('')
+  const [selectedRef, setSelectedRef] = useState<WorkoutRef | null>(null)
   const [highlight, setHighlight] = useState<OccurrenceRef | null>(null)
   const [detailIndex, setDetailIndex] = useState<number | null>(null)
-  const detailOrigin = useRef<{ scroll: number; focus: HTMLElement | null } | null>(null)
-  const [selectedRef, setSelectedRef] = useState<WorkoutRef | null>(() => {
-    const indices = openWorkoutId && !historyTarget ? workouts.flatMap((item, index) => item.id === openWorkoutId ? [index] : []) : []
-    return indices.length === 1 ? history.workoutRefs(workouts)[indices[0]] : null
-  })
-  const [exerciseKey, setExerciseKey] = useState('')
-  const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
-  const [routineFilter, setRoutineFilter] = useState('')
-  const [page, setPage] = useState(0)
-  const [cyclePage, setCyclePage] = useState(0)
-  const [cycleRoutine, setCycleRoutine] = useState('')
-  const [cycleDetail, setCycleDetail] = useState<RoutineHistoryItem | null>(null)
+  const [canonicalTarget, setCanonicalTarget] = useState<ExerciseLibraryTarget>()
+  const canonicalSource = useRef<Route>('root')
+  const canonicalWorkout = useRef<SourceWorkout>({ ref: null, detailIndex: null, highlight: null })
+  const canonicalPosition = useRef<Position>()
+  const workoutSource = useRef<'root' | 'library'>('root')
+  const externalOrigin = useRef<HistoryOrigin | null>(null)
+  const [externalExerciseId, setExternalExerciseId] = useState<string>()
   const [editingWorkout, setEditingWorkout] = useState(false)
   const [editingBaseline, setEditingBaseline] = useState<Workout | null>(null)
-  const workoutDirty = useRef(false)
+  const workoutDirty = useRef(false), libraryDirty = useRef(false)
   const dirtyListener = useRef(onDirty)
   dirtyListener.current = onDirty
+  const publishDirty = () => dirtyListener.current?.(workoutDirty.current || libraryDirty.current)
+  const handleLibraryDirty = useCallback((dirty: boolean) => { libraryDirty.current = dirty; dirtyListener.current?.(workoutDirty.current || dirty) }, [])
+  const handleLibrarySelection = useCallback((exercise: Exercise) => setCanonicalTarget(current => current && current.exerciseId !== exercise.id ? { ...current, exerciseId: exercise.id } : current), [])
   useEffect(() => () => dirtyListener.current?.(false), [])
-  const [externalExerciseId, setExternalExerciseId] = useState<string>()
-  const [canonicalTarget, setCanonicalTarget] = useState<ExerciseLibraryTarget>()
-  const [nestedTarget, setNestedTarget] = useState<(HistoryTarget & { key: string })>()
-  const canonicalOrigin = useRef<HistoryOrigin | null>(null)
-  const resultDrafts = useRef(new Map<string, boolean>())
-  const refs = useMemo(() => history.workoutRefs(workouts), [history, workouts])
-  const selectedWorkout = selectedRef ? refs.findIndex(ref => ref.workoutKey === selectedRef.workoutKey) : -1
-  // Keep an authored correction mounted even if a restore removes its source.
-  const workout = selectedWorkout < 0 ? editingBaseline : workouts[selectedWorkout]
-  const selectedRecords = useMemo(() => workout ? history.raw([workout]) : [], [workout, history])
+  const positions = useRef<Partial<Record<Route, Position>>>({})
+  const refs = useMemo(() => history.workoutRefs(workouts), [workouts, history])
+  const selectedIndex = selectedRef ? refs.findIndex(ref => ref.workoutKey === selectedRef.workoutKey) : -1
+  const workout = selectedIndex < 0 ? editingBaseline : workouts[selectedIndex]
+  const selectedRecords = useMemo(() => workout ? history.raw([workout]) : [], [history, workout])
+  const [search, setSearch] = useState(''), [exerciseFilter, setExerciseFilter] = useState(''), [routineFilter, setRoutineFilter] = useState('')
+  const [from, setFrom] = useState(''), [to, setTo] = useState(''), [period, setPeriod] = useState('28')
+  const [page, setPage] = useState(0), [filterSheet, setFilterSheet] = useState(false)
+  const [cycleTab, setCycleTab] = useState('coverage'), [cyclePage, setCyclePage] = useState(0), [cycleRoutine, setCycleRoutine] = useState('')
   const now = useInsightNow()
-
-  const captureOrigin = (view: HistoryOrigin['view'], range?: number, offset?: number): HistoryOrigin => {
-    const focus = document.activeElement instanceof HTMLElement || document.activeElement instanceof SVGElement ? document.activeElement : null
-    const scope = focus?.closest('dialog, .history-surface')
-    const candidates = Array.from((scope || document).querySelectorAll('[data-history-focus]')).filter(element => element.getClientRects().length > 0)
-    return { view, exerciseKey, from, to, page, range, offset, scroll: window.scrollY, focus, focusKey: focus?.getAttribute('data-history-focus') || undefined, focusScope: scope?.id || focus?.closest('[data-library-scope]')?.id, focusIndex: focus ? candidates.indexOf(focus) : -1 }
-  }
-  const restoreSupportingFocus = (previous: HistoryOrigin | null) => requestAnimationFrame(() => requestAnimationFrame(() => {
-    window.scrollTo(0, previous?.scroll || 0)
-    const scope = previous?.focusScope ? document.getElementById(previous.focusScope) : null
-    const root = scope || document
-    const candidates = Array.from(root.querySelectorAll<HTMLElement | SVGElement>('[data-history-focus]')).filter(element => element.getClientRects().length > 0)
-    const exact = previous?.focusKey ? candidates.find(element => element.getAttribute('data-history-focus') === previous.focusKey) : previous?.focus?.isConnected && previous.focus.getClientRects().length ? previous.focus : undefined
-    const fallback = candidates[Math.min(Math.max(previous?.focusIndex || 0, 0), candidates.length - 1)] || scope?.querySelector<HTMLElement>('.exercise-context-heading, h2') || document.getElementById('workout-review-heading') || document.getElementById('activity-heading')
-    ;(exact || fallback)?.focus({ preventScroll: true })
-    if (!exact && previous?.focus) setNotice('The originating control is no longer available. Focus moved to its heading.')
-  }))
-  const openCanonical = (exerciseId: string) => {
-    if (library.filter(item => item.id === exerciseId).length !== 1) { setNotice('The exact library entry is unavailable or ambiguous. The recorded snapshot is retained.'); return }
-    canonicalOrigin.current = captureOrigin(review ? 'history' : 'exercise')
-    setCanonicalTarget({ key: crypto.randomUUID(), exerciseId })
-  }
-  const closeCanonical = () => { setCanonicalTarget(undefined); restoreSupportingFocus(canonicalOrigin.current) }
-  const openCanonicalHistory = (next: { kind: 'occurrence'; ref: OccurrenceRef } | { kind: 'exercise'; exerciseId: string }) => setNestedTarget({ ...next, key: crypto.randomUUID(), origin: captureOrigin('library') })
-  const returnToCanonical = (previous: HistoryOrigin) => { setNestedTarget(undefined); if (previous.notice) setNotice(previous.notice); restoreSupportingFocus(previous) }
-  const openWorkout = (index: number, ref?: OccurrenceRef, view: HistoryOrigin['view'] = 'history', range?: number, offset?: number) => {
-    origin.current = captureOrigin(view, range, offset)
-    detailOrigin.current = null
-    target.current = ref || null
-    setNotice(''); setHighlight(ref || null); setSelectedRef(refs[index]); setDetailIndex(null); setEditingWorkout(false); setEditingBaseline(null)
-    window.scrollTo(0, 0)
-    requestAnimationFrame(() => requestAnimationFrame(() => { const row = ref && document.querySelector<HTMLElement>(`[data-review-index="${ref.resultIndex}"]`); (row || document.getElementById('workout-review-heading'))?.focus({ preventScroll: true }); row?.scrollIntoView({ block: 'center' }) }))
-  }
-  const openOccurrence = (ref: OccurrenceRef, view: 'exercise' | 'insights' = 'exercise', range?: number, offset?: number) => {
-    const record = history.resolve(workouts, ref)
-    if (record) openWorkout(record.ref.workoutIndex, record.ref, view, range, offset)
-    else setNotice('This exact occurrence is no longer available. No other result was selected.')
-  }
-  useEffect(() => {
-    if (!historyTarget) return
-    let active = true
-    const navigate = async () => {
-    if (workoutDirty.current && !await confirmAction('Discard unsaved workout corrections to open another history record?', 'Discard corrections', 'Keep editing')) return
-    if (!active) return
-    setSelectedRef(null); setHighlight(null); setExternalExerciseId(undefined)
-    setEditingWorkout(false); setEditingBaseline(null)
-    externalOrigin.current = historyTarget.origin
-    externalDirect.current = historyTarget.kind !== 'exercise'
-    if (historyTarget.kind === 'exercise') { setSelectedRef(null); setExternalExerciseId(historyTarget.exerciseId); return }
-    const record = historyTarget.kind === 'occurrence' ? history.resolve(workouts, historyTarget.ref) : undefined
-    const indices = historyTarget.kind === 'workout' ? workouts.flatMap((item, index) => item.id === historyTarget.workoutId ? [index] : []) : []
-    const index = record?.ref.workoutIndex ?? (indices.length === 1 ? indices[0] : -1)
-    if (index >= 0) { openWorkout(index, record?.ref); origin.current = historyTarget.origin }
-    else setNotice('The requested exact history record is unavailable or ambiguous. No other result was selected.')
-    }
-    void navigate()
-    return () => { active = false }
-    // A target is a navigation request; subsequent corrections must not reopen it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [historyTarget?.key ?? historyTarget])
-  useEffect(() => {
-    if (!openWorkoutId || historyTarget) return
-    let active = true
-    const navigate = async () => {
-      if (workoutDirty.current && !await confirmAction('Discard unsaved workout corrections to open another workout?', 'Discard corrections', 'Keep editing')) return
-      if (!active) return
-      const indices = workouts.flatMap((item, index) => item.id === openWorkoutId ? [index] : [])
-      if (indices.length === 1) openWorkout(indices[0])
-    }
-    void navigate()
-    return () => { active = false }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openWorkoutId])
-
-  const returnExternal = () => {
-    const previous = externalOrigin.current
-    externalOrigin.current = null; externalDirect.current = false; setExternalExerciseId(undefined)
-    if (previous) (onHistoryReturn || onReturn)?.({ ...previous, notice: notice || undefined })
-  }
-  const closeReview = async () => {
-    if ((workoutDirty.current || [...resultDrafts.current.values()].some(Boolean)) && !await confirmAction('Discard unsaved workout corrections?', 'Discard corrections')) return
-    const previous = origin.current
-    setSelectedRef(null); setEditingWorkout(false); setEditingBaseline(null); setHighlight(null); setDetailIndex(null)
-    if (externalDirect.current && externalOrigin.current && (onHistoryReturn || onReturn)) { returnExternal(); return }
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      window.scrollTo(0, previous?.scroll || 0)
-      const scope = previous?.focusScope ? document.getElementById(previous.focusScope) : null
-      const root = scope || document
-      const focusable = Array.from(root.querySelectorAll<HTMLElement | SVGElement>('[data-history-focus]')).filter(element => element.getClientRects().length > 0)
-      const exact = previous?.focusKey ? focusable.find(element => element.getAttribute('data-history-focus') === previous.focusKey) : undefined
-      const occurrence = target.current && Array.from(root.querySelectorAll<HTMLElement | SVGElement>('[data-occurrence]')).find(element => element.getAttribute('data-occurrence') === occurrenceKey(target.current!))
-      const original = previous?.focus?.isConnected ? previous.focus : undefined
-      const result = previous?.focusKey ? exact : occurrence || original
-      const nearest = focusable.length ? focusable[Math.min(Math.max(previous?.focusIndex || 0, 0), focusable.length - 1)] : undefined
-      const fallback = scope?.querySelector<HTMLElement>('h2') || document.getElementById('activity-heading')
-      if (!result && (previous?.focusKey || target.current)) setNotice('The result no longer appears in the source list after this correction. Your filters and selection are retained; focus moved to the nearest available result or heading.')
-      ;(result || nearest || fallback)?.focus({ preventScroll: true })
-    }))
-  }
-  const closeDetail = async () => {
-    if ([...resultDrafts.current.values()].some(Boolean) && !await confirmAction('Discard unsaved result corrections?', 'Discard corrections', 'Keep editing')) return
-    setDetailIndex(null)
-    requestAnimationFrame(() => {
-      window.scrollTo(0, detailOrigin.current?.scroll || 0)
-      const focus = detailOrigin.current?.focus
-      if (focus?.isConnected) focus.focus({ preventScroll: true })
-      else document.getElementById('workout-review-heading')?.focus({ preventScroll: true })
-    })
-  }
+  const days = period === 'all' ? Infinity : Number(period.split(':')[0]), offset = period.endsWith(':previous') ? days : 0
+  const rows = useMemo(() => workoutDatabaseRows(workouts, { search, exercise: exerciseFilter, routine: routineFilter, from, to, days, offset }, now), [workouts, search, exerciseFilter, routineFilter, from, to, days, offset, now])
+  const summaryRows = useMemo(() => workoutDatabaseRows(workouts, { search, exercise: exerciseFilter, routine: routineFilter, from, to, days: Infinity, offset: 0 }, now).map(row => row.workout), [workouts, search, exerciseFilter, routineFilter, from, to, now])
+  const visibleWorkouts = useMemo(() => rows.map(row => row.workout), [rows])
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE)), currentPage = Math.min(page, pages - 1)
+  const activeFilters = [exerciseFilter, routineFilter, from, to].filter(Boolean).length
   const options = useMemo(() => {
     const found = new Map<string, string>()
-    for (const item of library) if (item.id) found.set(`id:${item.id}`, `${item.name}${item.equipment ? ` · ${item.equipment}` : ''}${item.archived ? ' (archived)' : ''}`)
-    for (const session of workouts) for (const exercise of session.exercises) if (!found.has(keyFor(exercise))) found.set(keyFor(exercise), `${exercise.name}${exercise.exerciseId ? ' (not in library)' : ' (older name-only record)'}`)
-    return [...found.entries()].sort((a, b) => a[1].localeCompare(b[1]))
-  }, [workouts, library])
-  const raw = useMemo(() => history.raw(workouts), [history, workouts])
-  const routineOptions = useMemo(() => [...new Map(workouts.filter(item => routineKey(item)).map(item => [routineKey(item), item.routineName || 'Recorded routine'])).entries()].sort((a, b) => a[1].localeCompare(b[1])), [workouts])
-  const filtered = useMemo(() => filterOccurrences(raw, { exercise: exerciseKey, from, to, routine: routineFilter }), [raw, exerciseKey, from, to, routineFilter])
-  const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
-  const currentPage = Math.min(page, pages - 1)
-  const shown = filtered.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE)
-  const routineHistoryKey = (item: RoutineHistoryItem) => item.routineId ? `id:${item.routineId}` : `name:${item.routine}`
-  const cycleRoutineOptions = [...new Map(cycleHistory.map(item => [routineHistoryKey(item), item.routine])).entries()]
-  const sortedCycle = useMemo(() => cycleHistory.filter(item => !cycleRoutine || routineHistoryKey(item) === cycleRoutine).sort((a, b) => {
+    library.forEach(item => { if (item.id) found.set(`id:${item.id}`, item.name) })
+    workouts.forEach(item => item.exercises.forEach(exercise => { if (!found.has(resultExerciseKey(exercise))) found.set(resultExerciseKey(exercise), `${exercise.name}${exercise.exerciseId ? ' (not in library)' : ' (older name-only record)'}`) }))
+    return [...found].sort((a, b) => a[1].localeCompare(b[1]))
+  }, [library, workouts])
+  const routineOptions = useMemo(() => [...new Map(workouts.filter(item => routineKey(item)).map(item => [routineKey(item), item.routineName || 'Recorded routine'])).entries()], [workouts])
+  const capture = () => {
+    const focus = document.activeElement instanceof HTMLElement || document.activeElement instanceof SVGElement ? document.activeElement : null
+    positions.current[route] = { scroll: window.scrollY, focus, focusKey: focus?.getAttribute('data-history-focus') || undefined }
+  }
+  const focusDestination = (next: Route, restore: boolean) => requestAnimationFrame(() => requestAnimationFrame(() => {
+    const previous = restore ? positions.current[next] : undefined
+    const visible = Array.from(document.querySelectorAll<HTMLElement | SVGElement>('[data-history-focus]')).filter(item => item.getClientRects().length)
+    const exact = previous?.focus?.isConnected && previous.focus.getClientRects().length ? previous.focus : previous?.focusKey ? visible.find(item => item.getAttribute('data-history-focus') === previous.focusKey) : undefined
+    const heading = document.getElementById(next === 'root' ? 'activity-heading' : next === 'library' ? 'activity-library-heading' : next === 'result' ? 'activity-result-heading' : 'workout-review-heading')
+    window.scrollTo(0, previous?.scroll || 0)
+    ;(exact || heading || visible[0])?.focus({ preventScroll: true })
+  }))
+  const guard = async (includeLibrary = true) => !(workoutDirty.current || includeLibrary && libraryDirty.current) || await confirmAction('Discard unsaved workout or exercise corrections?', 'Discard corrections', 'Keep editing')
+  const clearDraft = (includeLibrary = false) => { workoutDirty.current = false; if (includeLibrary) libraryDirty.current = false; setEditingWorkout(false); setEditingBaseline(null); publishDirty() }
+  const restoreCanonicalWorkout = () => { setSelectedRef(canonicalWorkout.current.ref); setDetailIndex(canonicalWorkout.current.detailIndex); setHighlight(canonicalWorkout.current.highlight) }
+  const navigate = (next: Route, restore = false) => { capture(); setRoute(next); focusDestination(next, restore) }
+  const root = async () => {
+    if (!await guard()) return
+    clearDraft(true); setCanonicalTarget(undefined); setSelectedRef(null); setDetailIndex(null); setHighlight(null); externalOrigin.current = null; workoutSource.current = 'root'
+    navigate('root', true)
+  }
+  const openCanonical = (exerciseId: string) => {
+    if (library.filter(item => item.id === exerciseId).length !== 1) { setNotice('The exact library entry is unavailable or ambiguous. The recorded snapshot is retained.'); return }
+    // A direct visit replaces the canonical origin, including from a supporting workout.
+    // Returning from that workout with Back still uses the retained library instead.
+    if (route !== 'library') { canonicalSource.current = route; canonicalWorkout.current = { ref: selectedRef, detailIndex, highlight }; capture(); canonicalPosition.current = positions.current[route] }
+    setCanonicalTarget({ key: crypto.randomUUID(), exerciseId }); navigate('library')
+  }
+  const openWorkout = (index: number, ref?: OccurrenceRef) => {
+    workoutSource.current = route === 'library' ? 'library' : 'root'
+    setSelectedRef(refs[index]); setHighlight(ref || null); setDetailIndex(null); setNotice(''); navigate('workout')
+    if (ref) requestAnimationFrame(() => requestAnimationFrame(() => { const row = document.querySelector<HTMLElement>(`[data-review-index="${ref.resultIndex}"]`); row?.focus({ preventScroll: true }); row?.scrollIntoView({ block: 'center' }) }))
+  }
+  const openOccurrence = (ref: OccurrenceRef) => {
+    const record = history.resolve(workouts, ref)
+    if (record) openWorkout(record.ref.workoutIndex, record.ref)
+    else setNotice('This exact occurrence is no longer available. No other result was selected.')
+  }
+  const back = async () => {
+    if ((route === 'workout' || route === 'result') && workoutSource.current === 'library' && canonicalTarget && route !== 'result') {
+      if (!await guard(false)) return
+      clearDraft(); restoreCanonicalWorkout(); navigate('library', true); return
+    }
+    if (!await guard(route === 'library' || workoutSource.current !== 'library')) return
+    clearDraft(route === 'library')
+    if (route === 'library') { const destination = canonicalSource.current; restoreCanonicalWorkout(); if (canonicalPosition.current) positions.current[destination] = canonicalPosition.current; setCanonicalTarget(undefined); workoutSource.current = 'root'; navigate(destination, true) }
+    else if (route === 'result') { setDetailIndex(null); navigate('workout', true) }
+    else if (workoutSource.current === 'library' && canonicalTarget) navigate('library', true)
+    else if (externalOrigin.current && (onHistoryReturn || onReturn)) { const previous = externalOrigin.current; externalOrigin.current = null; (onHistoryReturn || onReturn)?.({ ...previous, notice: notice || undefined }) }
+    else navigate('root', true)
+  }
+  const visitWorkoutAncestor = async () => {
+    if (!await guard(route === 'library')) return
+    clearDraft(route === 'library')
+    if (route === 'library') { restoreCanonicalWorkout(); setCanonicalTarget(undefined); workoutSource.current = 'root'; if (canonicalPosition.current) positions.current.workout = canonicalPosition.current }
+    setDetailIndex(null); navigate('workout', true)
+  }
+  // Main Activity tab is a root request, including when Activity is already selected.
+  const observedRootRequest = useRef(rootRequest)
+  useEffect(() => { if (rootRequest !== observedRootRequest.current) { observedRootRequest.current = rootRequest; void root() } }, [rootRequest])
+  useEffect(() => {
+    if (!historyTarget && !openWorkoutId) return
+    let active = true
+    void (async () => {
+      if (!await guard() || !active) return
+      clearDraft(true); setCanonicalTarget(undefined); externalOrigin.current = historyTarget?.origin || null
+      if (historyTarget?.kind === 'exercise') { setExternalExerciseId(historyTarget.exerciseId); setView('exercises'); setRoute('root'); focusDestination('root', false); return }
+      const record = historyTarget?.kind === 'occurrence' ? history.resolve(workouts, historyTarget.ref) : undefined
+      const id = historyTarget?.kind === 'workout' ? historyTarget.workoutId : openWorkoutId
+      const indices = id ? workouts.flatMap((item, index) => item.id === id ? [index] : []) : []
+      const index = record?.ref.workoutIndex ?? (indices.length === 1 ? indices[0] : -1)
+      if (index >= 0) openWorkout(index, record?.ref)
+      else setNotice('The requested exact history record is unavailable or ambiguous. No other result was selected.')
+    })()
+    return () => { active = false }
+  }, [historyTarget && ('key' in historyTarget ? historyTarget.key : historyTarget), openWorkoutId])
+  // Browser Back uses the same discard guard. Entries contain only finite destinations.
+  const browserId = useRef<string>(), browserRoute = useRef(route)
+  const popAction = useRef<(event: PopStateEvent) => void>()
+  useEffect(() => {
+    browserId.current = crypto.randomUUID()
+    window.history.replaceState({ ...window.history.state, activity: browserId.current, route: 'root', selectedRef: null }, '')
+    const listener = (event: PopStateEvent) => popAction.current?.(event)
+    window.addEventListener('popstate', listener)
+    return () => window.removeEventListener('popstate', listener)
+  }, [])
+  popAction.current = event => {
+    const entry = event.state?.activity === browserId.current ? event.state : { route: 'root' }
+    const next = entry.route as Route
+    void (async () => {
+      if (!await guard(next !== 'library')) { window.history.pushState(browserSnapshot(), ''); return }
+      clearDraft(next !== 'library')
+      const available = entry.selectedRef && refs.some(ref => ref.workoutKey === entry.selectedRef.workoutKey)
+      const valid = next === 'library' && !entry.canonicalTarget || (next === 'workout' || next === 'result') && !available ? 'root' : next
+      setSelectedRef(entry.selectedRef || null); setHighlight(entry.highlight || null); setDetailIndex(entry.detailIndex ?? null); setCanonicalTarget(entry.canonicalTarget); if (entry.view) setView(entry.view)
+      canonicalSource.current = entry.canonicalSource || 'root'; canonicalWorkout.current = entry.canonicalWorkout || { ref: null, detailIndex: null, highlight: null }; workoutSource.current = entry.workoutSource || 'root'
+      browserRoute.current = valid; setRoute(valid); focusDestination(valid, true)
+    })()
+  }
+  const browserSnapshot = () => ({ activity: browserId.current, route, view, selectedRef, highlight, detailIndex, canonicalTarget, canonicalSource: canonicalSource.current, canonicalWorkout: canonicalWorkout.current, workoutSource: workoutSource.current })
+  useEffect(() => {
+    if (browserRoute.current === route) return
+    browserRoute.current = route
+    window.history.pushState(browserSnapshot(), '')
+  }, [route])
+  useEffect(() => { if (route === 'root') window.history.replaceState(browserSnapshot(), '') }, [view, route])
+  const sortedCycle = useMemo(() => cycleHistory.filter(item => !cycleRoutine || (item.routineId || item.routine) === cycleRoutine).sort((a, b) => {
     const first = parseWorkoutDate(a.event.at), second = parseWorkoutDate(b.event.at)
-    return first.precision === 'invalid' ? second.precision === 'invalid' ? 0 : 1 : second.precision === 'invalid' ? -1 : second.order - first.order
+    return first.precision === 'invalid' ? 1 : second.precision === 'invalid' ? -1 : second.order - first.order
   }), [cycleHistory, cycleRoutine])
-  const cyclePages = Math.max(1, Math.ceil(sortedCycle.length / PAGE_SIZE))
-  const currentCyclePage = Math.min(cyclePage, cyclePages - 1)
-  const recent = useMemo(() => new Set(history.derived(workouts, now, legacyResultEligible).filter(record => inInsightPeriod(record.workout.date, 28, now)).map(record => record.ref.workoutKey)).size, [history, workouts, now])
-  const closeEditor = () => { setEditingWorkout(false); setEditingBaseline(null); requestAnimationFrame(() => document.getElementById('workout-edit-button')?.focus({ preventScroll: true })) }
-  const review = workout ? <section className="latest-review">
-    <div hidden={detailIndex !== null}>
-    <button className="back-link" onClick={() => void closeReview()}>← Back</button><h1 id="workout-review-heading" tabIndex={-1}>{workout.day}</h1><p>{formatWorkoutDate(workout.date, true)}{workout.routineName ? ` · ${workout.routineName}` : ''}</p>
+  const cyclePages = Math.max(1, Math.ceil(sortedCycle.length / PAGE_SIZE)), currentCyclePage = Math.min(cyclePage, cyclePages - 1)
+  const filters = <div className="activity-secondary-filters"><label>Exercise<ChoiceSelect label="Filter exercise" value={exerciseFilter} onChange={value => { setExerciseFilter(value); setPage(0) }}><option value="">All exercises</option>{options.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</ChoiceSelect></label><label>Routine<ChoiceSelect label="Filter routine" value={routineFilter} onChange={value => { setRoutineFilter(value); setPage(0) }}><option value="">All routines</option>{routineOptions.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</ChoiceSelect></label><label>From<input type="date" value={from} onChange={event => { setFrom(event.target.value); setPage(0) }}/></label><label>To<input type="date" value={to} onChange={event => { setTo(event.target.value); setPage(0) }}/></label></div>
+  return <div className="activity-app" data-activity-route={route}>
+    {route !== 'root' && <>
+      <nav className="activity-path" aria-label="Activity path">
+        <a href="#activity" onClick={event => { event.preventDefault(); void root() }}>Activity</a><span aria-hidden="true">›</span>
+        <a href={`#activity-${view}`} onClick={event => { event.preventDefault(); void root() }}>{view[0].toUpperCase() + view.slice(1)}</a>
+        {workout && (route !== 'library' || canonicalSource.current === 'workout' || canonicalSource.current === 'result') && <><span aria-hidden="true">›</span>{route === 'workout' ? <span aria-current="page">{workout.day} · {formatWorkoutDate(workout.date)}</span> : <a href="#workout" onClick={event => { event.preventDefault(); void visitWorkoutAncestor() }}>{workout.day} · {formatWorkoutDate(workout.date)}</a>}</>}
+        {route === 'result' && <><span aria-hidden="true">›</span><span aria-current="page">Recorded: {workout?.exercises[detailIndex ?? -1]?.name}</span></>}
+        {route === 'library' && canonicalSource.current === 'result' && workout && canonicalWorkout.current.detailIndex !== null && <><span aria-hidden="true">›</span><a href="#recorded-result" onClick={event => { event.preventDefault(); void back() }}>Recorded: {workout.exercises[canonicalWorkout.current.detailIndex]?.name}</a></>}
+        {route === 'library' && <><span aria-hidden="true">›</span><span aria-current="page">Library: {library.find(item => item.id === canonicalTarget?.exerciseId)?.name}</span></>}
+      </nav>
+      <button className="back-link activity-back" onClick={() => void back()}>← {route === 'result' ? 'Back to workout' : route === 'library' ? canonicalSource.current === 'root' ? `Back to ${view}` : canonicalSource.current === 'result' ? 'Back to recorded result' : 'Back to workout' : workoutSource.current === 'library' ? 'Back to library exercise' : externalOrigin.current ? `Back to ${externalOrigin.current.view}` : `Back to ${view}`}</button>
+    </>}
     {notice && <p role="status">{notice}</p>}
-    {parseWorkoutDate(workout.date).precision === 'invalid' && <p>Stored date is invalid: {workout.date}. This workout is excluded from training summaries.</p>}
-    {workout.startedAt && <p>Recorded start: {formatWorkoutDate(workout.startedAt, true)}</p>}
-    {editingWorkout ? <WorkoutDraftEditor workout={workout} library={library} revision={revision} unavailable={selectedWorkout < 0} saveBlockedReason={saveBlockedReason} onDirty={dirty => { workoutDirty.current = dirty; dirtyListener.current?.(dirty) }} onCancel={closeEditor} onSave={(next, baseline) => {
-      if (selectedWorkout < 0 || saveBlockedReason || JSON.stringify(workout) !== JSON.stringify(baseline)) return false
-      if (onSaveWorkout(selectedWorkout, next, baseline) === false) return false
-      workout.exercises.forEach((item, index) => history.rebind(item, next.exercises[index]))
-      history.rebind(workout, next); setEditingWorkout(false); setEditingBaseline(null)
-      requestAnimationFrame(() => document.getElementById('workout-review-heading')?.focus({ preventScroll: true }))
-    }}/> : <button id="workout-edit-button" className="outline-button" onClick={() => { setEditingBaseline(workout); setEditingWorkout(true) }}>Edit workout</button>}
-    {!editingWorkout && <>
-    <h2>Results</h2>
-    {workout.exercises.length ? <div className="review-ledger">{workout.exercises.map((exercise, index) => <button key={selectedRecords[index]?.ref.resultKey || index} data-review-index={index} className={`review-ledger-row ${highlight?.resultIndex === index ? 'is-highlighted' : ''}`} onClick={event => { detailOrigin.current = { scroll: window.scrollY, focus: event.currentTarget }; setHighlight(selectedRecords[index]?.ref || null); setDetailIndex(index); window.scrollTo(0, 0) }}><strong>{exercise.name}{highlight?.resultIndex === index && <small>Selected result</small>}</strong><span>{exercise.skipped ? 'Skipped' : exercise.sets.length || exercise.cardio?.done ? <ResultTable sets={exercise.sets} cardio={exercise.cardio}/> : 'Not completed'}</span><span>{exercise.note || '—'}</span><span>View details ›</span></button>)}</div> : <p>No exercises were recorded in this workout.</p>}
-    {workout.plan?.length ? <DetailView className="workout-plan" title="Original plan"><ol>{workout.plan.map((item, index) => <li key={`${item.slotId}-${index}`}>{item.cycleName ? `${item.cycleName}: ` : ''}{item.name}{item.equipment ? ` · ${item.equipment}` : ''}{item.exerciseId ? ' (exact variant)' : ' (exact variant not recorded)'}</li>)}</ol></DetailView> : <p>Original plan snapshot not recorded.</p>}
-    </>}</div>
-    {detailIndex !== null && workout.exercises[detailIndex] && (() => { const index = detailIndex; const exercise = workout.exercises[index]; return <div className="review-result-detail"><button className="back-link" onClick={() => void closeDetail()}>← Back to workout results</button><WorkoutReview readOnly key={selectedRecords[index]?.ref.resultKey || index} highlighted={highlight?.resultKey === selectedRecords[index]?.ref.resultKey} exercise={exercise} library={library} workouts={workouts} onOpenExercise={onSaveLibrary ? openCanonical : undefined} onDirty={dirty => { resultDrafts.current.set(selectedRecords[index]?.ref.resultKey || String(index), dirty) }} onSave={next => {
-      const updated = { ...workout, exercises: workout.exercises.map((item, i) => i === index ? next : item) }
-      history.rebind(exercise, next); history.rebind(workout, updated); onSaveWorkout(selectedWorkout, updated)
-    }}/><button className="back-link" onClick={() => void closeReview()}>← Back to previous view</button></div> })()}
-  </section> : null
-
-  return <HistoryNoticeContext.Provider value={notice}><div hidden={Boolean(nestedTarget || canonicalTarget)}>{review}<div hidden={Boolean(review)}><div className="page-heading"><div><div className="eyebrow">YOUR JOURNEY</div><h1 id="activity-heading" tabIndex={-1}>Activity<span className="accent">.</span></h1><p>Browse your workouts and exercise progress.</p></div></div>
-    {notice && <p role="status">{notice}</p>}{externalOrigin.current && !review && (onHistoryReturn || onReturn) && <button className="back-link" onClick={returnExternal}>Return to {externalOrigin.current.view}</button>}
-    <Insights workouts={workouts} history={history} paused={Boolean(review || canonicalTarget)} onOpen={(ref, range, offset) => openOccurrence(ref, 'insights', range, offset)}/>
-    <ExerciseProgress workouts={workouts} library={library} history={history} onOpenWorkout={openOccurrence} onOpenExercise={onSaveLibrary ? openCanonical : undefined} paused={Boolean(review || canonicalTarget)} openExerciseId={externalExerciseId} onCloseExternal={returnExternal}/>
-    <section className="history-section"><h2>Workout logs</h2><p className="history-count">{recent} workouts with results in the last 28 days</p><div className="history-filters"><label>Exercise<ChoiceSelect label="Exercise" value={exerciseKey} onChange={value => { setExerciseKey(value); setPage(0) }}><option value="">All exercises</option>{options.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</ChoiceSelect></label><label>Routine<ChoiceSelect label="Routine" value={routineFilter} onChange={value => { setRoutineFilter(value); setPage(0) }}><option value="">All routines</option>{routineOptions.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</ChoiceSelect></label><label>From<input type="date" value={from} onChange={event => { setFrom(event.target.value); setPage(0) }}/></label><label>To<input type="date" value={to} onChange={event => { setTo(event.target.value); setPage(0) }}/></label><button className="outline-button" onClick={() => { setExerciseKey(''); setRoutineFilter(''); setFrom(''); setTo(''); setPage(0) }}>Clear filters</button></div>
-      {from && to && from > to ? <p role="alert">The start date must be on or before the end date.</p> : <><p className="history-count">{filtered.length} {filtered.length === 1 ? 'occurrence' : 'occurrences'} · showing {shown.length}</p>
-        {!shown.length ? <p className="stats-empty">{workouts.length ? 'No results match these filters. Clear filters to see more.' : 'No workouts recorded yet. Finish a workout to see it here.'}</p> : <div className="ledger-scroll"><table className="workout-ledger"><thead><tr><th>Date</th><th>Exercise</th><th>Result</th><th>Note</th><th>Routine / day</th><th>Workout</th></tr></thead><tbody>{shown.map(({ workout: item, exercise, ref }) => <tr key={occurrenceKey(ref)}><td>{formatWorkoutDate(item.date)}</td><td>{exercise.name}{!exercise.exerciseId && <small>Older name-only record</small>}</td><td>{exercise.skipped ? 'Skipped' : exercise.sets.length || exercise.cardio?.done ? <ResultTable sets={exercise.sets} cardio={exercise.cardio}/> : 'Not completed'}</td><td>{exercise.note || '—'}</td><td>{item.routineName || 'Routine not recorded'} · {item.day}</td><td><button className="text-button" data-history-focus={occurrenceKey(ref)} data-occurrence={occurrenceKey(ref)} aria-label={`View workout for ${exercise.name}, ${formatWorkoutDate(item.date)}`} onClick={() => openWorkout(ref.workoutIndex, ref)}>View workout ›</button></td></tr>)}</tbody></table></div>}{pages > 1 && <div className="history-more"><button className="outline-button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous results</button> <span>Page {currentPage + 1} of {pages}</span> <button className="outline-button" disabled={currentPage === pages - 1} onClick={() => setPage(currentPage + 1)}>Next results</button></div>}</>}
-      {!exerciseKey && !routineFilter && !from && !to && workouts.some(item => !item.exercises.length) && <div><h3>Workouts without exercise records</h3>{workouts.map((item, index) => !item.exercises.length && <button className="text-button" key={refs[index].workoutKey} data-history-focus={refs[index].workoutKey} onClick={() => openWorkout(index)}>{formatWorkoutDate(item.date)} · {item.day}</button>)}</div>}
-    </section>
-    <ExerciseCycleCoverage routines={cycleRoutines} selections={cycleSelections} library={library} paused={Boolean(review || canonicalTarget)} onOpenWorkout={(id, selection) => { const matches = workouts.flatMap((item, index) => item.id === id ? [index] : []); if (matches.length === 1) { const occurrences = selection?.resultId ? history.raw([workouts[matches[0]]]).filter(record => record.exercise.id === selection.resultId) : []; const exact = occurrences.length === 1 ? history.raw(workouts).find(record => record.ref.workoutIndex === matches[0] && record.exercise === occurrences[0].exercise)?.ref : undefined; openWorkout(matches[0], exact, 'cycle') } else setNotice('The linked workout is unavailable or ambiguous.') }}/>
-    {cycleHistory.length > 0 && <EvidenceView title="Routine history" trigger="Routine history" paused={Boolean(review || canonicalTarget)}><p>Completed and skipped routine days, resets and rollovers. Completed days have recorded results; skipped days were accounted for without training. A rollover starts a fresh routine cycle after every day is accounted for. A reset clears routine day progress.</p><label>Routine <ChoiceSelect label="Routine history filter" value={cycleRoutine} onChange={value => { setCycleRoutine(value); setCyclePage(0) }}><option value="">All routines</option>{cycleRoutineOptions.map(([key, name]) => <option key={key} value={key}>{name}</option>)}</ChoiceSelect></label><div className="cycle-ledger">{sortedCycle.slice(currentCyclePage * PAGE_SIZE, (currentCyclePage + 1) * PAGE_SIZE).map(({ routine, event }, index) => <button className="cycle-ledger-row" key={`${event.id}-${index}`} data-history-focus={`cycle-${event.id}-${currentCyclePage * PAGE_SIZE + index}`} onClick={() => setCycleDetail({ routine, event })}><time>{formatWorkoutDate(event.at, true)}</time><span>{event.routineName || routine} · {event.type === 'rollover' ? 'Routine cycle completed' : event.type === 'reset' ? 'Routine cycle reset' : `${event.day || 'Day'} ${event.type}`}</span><span aria-hidden="true">›</span></button>)}</div>{!sortedCycle.length && <p>No recorded events for this routine.</p>}{cyclePages > 1 && <div><button disabled={currentCyclePage === 0} onClick={() => setCyclePage(currentCyclePage - 1)}>Previous events</button> <span>Page {currentCyclePage + 1} of {cyclePages}</span> <button disabled={currentCyclePage === cyclePages - 1} onClick={() => setCyclePage(currentCyclePage + 1)}>Next events</button></div>}
-      {cycleDetail && (() => { const { routine, event } = cycleDetail; const linked = event.workoutId ? workouts.flatMap((item, i) => item.id === event.workoutId ? [i] : []) : []; return <HistoryDialog title="Cycle event" paused={Boolean(review || canonicalTarget)} onClose={() => setCycleDetail(null)}><p>{formatWorkoutDate(event.at, true)} · {event.routineName || routine}</p><h3>{event.type === 'rollover' ? 'Cycle completed' : event.type === 'reset' ? 'Cycle reset' : `${event.day || 'Day'} ${event.type}`}</h3><p>{event.daysSnapshot ? `Days at the time: ${event.daysSnapshot.map(day => day.name).join(' · ') || 'None'}` : 'Day snapshot not recorded'}</p><p>{event.completedBefore ? `Previously completed: ${event.completedBefore.join(', ') || 'None'}` : 'Prior completed context not recorded'}</p><p>{event.skippedBefore ? `Previously skipped: ${event.skippedBefore.join(', ') || 'None'}` : 'Prior skipped context not recorded'}</p>{linked.length === 1 ? <button className="outline-button" data-history-focus={`cycle-workout-${event.id}`} onClick={() => openWorkout(linked[0], undefined, 'cycle')}>Open linked workout</button> : <p>{event.workoutId ? 'Linked workout unavailable or ambiguous' : 'Workout link not recorded'}</p>}</HistoryDialog> })()}
-    </EvidenceView>}
-  </div></div>
-    {canonicalTarget && onSaveLibrary && <ExerciseLibrary detailOnly active={!nestedTarget} exercises={library} workouts={workouts} target={canonicalTarget} notice={notice} onSave={onSaveLibrary} onDelete={onDeleteExercise} onDirty={() => {}} onReturn={closeCanonical} onOpenWorkout={ref => openCanonicalHistory({ kind: 'occurrence', ref })} onOpenHistory={exerciseId => openCanonicalHistory({ kind: 'exercise', exerciseId })}/>}
-    {nestedTarget && <Activity workouts={workouts} library={library} cycleHistory={cycleHistory} cycleRoutines={cycleRoutines} cycleSelections={cycleSelections} target={nestedTarget} onReturn={returnToCanonical} onSaveLibrary={onSaveLibrary} onDeleteExercise={onDeleteExercise} onSave={onSave} onSaveWorkout={onSaveWorkout} onDirty={onDirty} revision={revision} saveBlockedReason={saveBlockedReason}/>}
-  </HistoryNoticeContext.Provider>
+    <div hidden={route !== 'root'}><div className="page-heading"><h1 id="activity-heading" tabIndex={-1}>Activity<span className="accent">.</span></h1></div>
+      <div className="progress-tabs activity-views" aria-label="Activity views">{(['workouts', 'exercises', 'cycles'] as const).map(item => <button key={item} data-activity-view={item} className={view === item ? 'active' : ''} aria-pressed={view === item} onClick={() => setView(item)}>{item[0].toUpperCase() + item.slice(1)}</button>)}</div>
+      {externalOrigin.current && <button className="back-link" onClick={() => { const previous = externalOrigin.current!; externalOrigin.current = null; (onHistoryReturn || onReturn)?.(previous) }}>← Back to {externalOrigin.current.view}</button>}
+      <div hidden={view === 'cycles'} className="activity-toolbar"><label>Search<input type="search" placeholder="Workouts, exercises or notes" value={search} onChange={event => { setSearch(event.target.value); setPage(0) }}/></label><label>Period<ChoiceSelect label="Activity period" value={period} onChange={value => { setPeriod(value); setPage(0) }}><option value="all">All time</option>{[28, 90, 365].flatMap(count => [<option key={count} value={String(count)}>Last {count} days</option>, <option key={`${count}:previous`} value={`${count}:previous`}>Previous {count} days</option>])}</ChoiceSelect></label><button className="outline-button activity-filter-trigger" onClick={() => setFilterSheet(true)}>Filters{activeFilters ? ` (${activeFilters})` : ''}</button>{(activeFilters > 0 || search || period !== 'all') && <button className="text-button" onClick={() => { setSearch(''); setExerciseFilter(''); setRoutineFilter(''); setFrom(''); setTo(''); setPeriod('all'); setPage(0) }}>Clear filters</button>}</div>
+      {filterSheet && <Sheet title="Activity filters" onClose={() => setFilterSheet(false)}>{filters}<button className="primary" onClick={() => setFilterSheet(false)}>Show results</button></Sheet>}
+      {activeFilters > 0 && view !== 'cycles' && <p className="history-count">{[options.find(([key]) => key === exerciseFilter)?.[1], routineOptions.find(([key]) => key === routineFilter)?.[1], from && `From ${from}`, to && `To ${to}`].filter(Boolean).join(' · ')}</p>}
+      {from && to && from > to && view !== 'cycles' ? <p role="alert">The start date must be on or before the end date.</p> : <>
+      <section hidden={view !== 'workouts'} aria-label="Workouts database">
+        <Insights workouts={summaryRows} days={days} offset={offset}/>
+        <p className="history-count">{rows.length} workouts · showing {rows.length ? currentPage * PAGE_SIZE + 1 : 0}–{Math.min(rows.length, (currentPage + 1) * PAGE_SIZE)}{period.endsWith(':previous') ? ` · Previous ${days} days` : period === 'all' ? ' · All time' : ` · Last ${days} days`}</p>
+        {rows.length ? <div className="ledger-scroll"><table className="workout-ledger activity-workout-table"><thead><tr><th>Date / day</th><th>Routine</th><th>Recorded results</th><th>Note</th></tr></thead><tbody>{rows.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE).map(({ workout: item, index }) => <tr key={refs[index].workoutKey}>
+          <td><a href={`#workout-${refs[index].workoutKey}`} data-history-focus={refs[index].workoutKey} onClick={event => { event.preventDefault(); openWorkout(index) }}>{formatWorkoutDate(item.date)}<strong>{item.day}</strong></a></td>
+          <td>{item.routineName || '—'}</td><td>{item.exercises.filter(exercise => !exercise.skipped && (exercise.sets.length || exercise.cardio?.done)).length} / {item.exercises.length} exercises · {item.exercises.reduce((count, exercise) => count + (exercise.skipped ? 0 : exercise.sets.length), 0)} sets</td><td className="activity-note-preview">{notePreview(item)}</td>
+        </tr>)}</tbody></table></div> : <p>No workouts match these filters.</p>}
+        <div className="history-more"><button className="outline-button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</button><span>Page {currentPage + 1} of {pages}</span><button className="outline-button" disabled={currentPage === pages - 1} onClick={() => setPage(currentPage + 1)}>Next</button></div>
+      </section>
+      <div hidden={view !== 'exercises'}><ExerciseProgress workouts={workouts} visibleWorkouts={visibleWorkouts} resultFilter={exerciseFilter} library={library} history={history} openExerciseId={externalExerciseId} paused={route !== 'root' || view !== 'exercises'} onOpenWorkout={openOccurrence} onOpenExercise={onSaveLibrary ? openCanonical : undefined}/></div></>}
+      <div hidden={view !== 'cycles'}><div className="progress-tabs" aria-label="Cycle views"><button className={cycleTab === 'coverage' ? 'active' : ''} aria-pressed={cycleTab === 'coverage'} onClick={() => setCycleTab('coverage')}>Exercise coverage</button><button className={cycleTab === 'routine' ? 'active' : ''} aria-pressed={cycleTab === 'routine'} onClick={() => setCycleTab('routine')}>Routine day history</button></div><div hidden={cycleTab !== 'coverage'}><ExerciseCycleCoverage routines={cycleRoutines} selections={cycleSelections} library={library} paused={route !== 'root' || view !== 'cycles'} onOpenWorkout={(id, selection) => { const matches = workouts.flatMap((item, index) => item.id === id ? [index] : []); if (matches.length !== 1) { setNotice('The linked workout is unavailable or ambiguous.'); return } const exact = selection?.resultId ? history.raw(workouts).filter(record => record.ref.workoutIndex === matches[0] && record.exercise.id === selection.resultId) : []; openWorkout(matches[0], exact.length === 1 ? exact[0].ref : undefined) }}/></div><section hidden={cycleTab !== 'routine'} aria-label="Routine day history"><h2>Routine day history <InfoTip label="About routine day history">Completed and skipped routine days, resets and rollovers. Exercise selection coverage is tracked separately.</InfoTip></h2><label>Routine<ChoiceSelect label="Routine history filter" value={cycleRoutine} onChange={value => { setCycleRoutine(value); setCyclePage(0) }}><option value="">All routines</option>{[...new Map(cycleHistory.map(item => [item.routineId || item.routine, item.routine])).entries()].map(([key, name]) => <option key={key} value={key}>{name}</option>)}</ChoiceSelect></label><div className="cycle-ledger">{sortedCycle.slice(currentCyclePage * PAGE_SIZE, (currentCyclePage + 1) * PAGE_SIZE).map(({ routine, event }, index) => <div className="cycle-ledger-row" key={`${event.id}-${index}`}><time>{formatWorkoutDate(event.at)}</time><span>{event.routineName || routine} · {event.type === 'rollover' ? 'Routine cycle completed' : event.type === 'reset' ? 'Routine cycle reset' : `${event.day || 'Day'} ${event.type}`}</span>{event.workoutId && <a href={`#workout-${event.workoutId}`} data-history-focus={`cycle-${event.id}`} onClick={click => { click.preventDefault(); const matches = workouts.flatMap((item, i) => item.id === event.workoutId ? [i] : []); if (matches.length === 1) openWorkout(matches[0]); else setNotice('The linked workout is unavailable or ambiguous.') }}>Workout</a>}</div>)}</div>{!sortedCycle.length && <p>No recorded routine events.</p>}<div className="history-more"><button className="outline-button" disabled={!currentCyclePage} onClick={() => setCyclePage(currentCyclePage - 1)}>Previous</button><span>Page {currentCyclePage + 1} of {cyclePages}</span><button className="outline-button" disabled={currentCyclePage === cyclePages - 1} onClick={() => setCyclePage(currentCyclePage + 1)}>Next</button></div></section></div>
+    </div>
+    {(route === 'workout' || route === 'result') && workout && <section className="latest-review">
+      {route === 'workout' && <><header className="activity-day-heading"><div><h1 id="workout-review-heading" tabIndex={-1}>{workout.day}</h1><p>{formatWorkoutDate(workout.date, true)}{workout.routineName ? ` · ${workout.routineName}` : ''}</p></div>{!editingWorkout && <button id="workout-edit-button" className="primary" onClick={() => { setEditingBaseline(workout); setEditingWorkout(true) }}>Edit workout</button>}</header>{parseWorkoutDate(workout.date).precision === 'invalid' && <p>Stored date is invalid: {workout.date}. Correct the date to include this workout in training summaries.</p>}
+      {editingWorkout ? <WorkoutDraftEditor workout={workout} library={library} revision={revision} unavailable={selectedIndex < 0} saveBlockedReason={saveBlockedReason} onDirty={dirty => { workoutDirty.current = dirty; publishDirty() }} onCancel={() => { clearDraft(); requestAnimationFrame(() => document.getElementById('workout-edit-button')?.focus()) }} onSave={(next, baseline) => {
+        if (selectedIndex < 0 || saveBlockedReason || JSON.stringify(workout) !== JSON.stringify(baseline) || onSaveWorkout(selectedIndex, next, baseline) === false) return false
+        workout.exercises.forEach((item, index) => history.rebind(item, next.exercises[index])); history.rebind(workout, next); clearDraft(); requestAnimationFrame(() => document.getElementById('workout-review-heading')?.focus())
+      }}/ > : <><div className="ledger-scroll"><table className="workout-ledger activity-results-table"><thead><tr><th>Exercise</th><th>Result</th><th>Note</th></tr></thead><tbody>{workout.exercises.map((exercise, index) => <tr key={selectedRecords[index]?.ref.resultKey || index} data-review-index={index} tabIndex={-1} className={highlight?.resultIndex === index ? 'is-highlighted' : ''}>
+        <td><a href={`#result-${index}`} data-history-focus={`result-${index}`} onClick={event => { event.preventDefault(); setDetailIndex(index); navigate('result') }}>{exercise.name}</a>{highlight?.resultIndex === index && <small className="selected-result-marker">Selected result</small>}{exercise.exerciseId && onSaveLibrary && <a className="activity-library-link" data-history-focus={`library-result-${index}`} aria-label={`Library: ${exercise.name}`} href={`#library-${exercise.exerciseId}`} onClick={event => { event.preventDefault(); openCanonical(exercise.exerciseId!) }}>Library entry</a>}</td>
+        <td>{exercise.skipped ? 'Skipped' : exercise.sets.length || exercise.cardio?.done ? <ResultTable sets={exercise.sets} cardio={exercise.cardio}/> : 'Not completed'}</td><td>{exercise.note || '—'}</td>
+      </tr>)}</tbody></table></div>{!workout.exercises.length && <p>No exercises were recorded.</p>}
+      {(workout.plan?.length || workout.startedAt) ? <DetailView title="Workout details">{workout.startedAt && <p>Started {formatWorkoutDate(workout.startedAt, true)}</p>}{workout.plan?.length ? <><h3>Original plan</h3><ol>{workout.plan.map((item, index) => <li key={`${item.slotId}-${index}`}>{item.cycleName ? `${item.cycleName}: ` : ''}{item.name}{item.equipment ? ` · ${item.equipment}` : ''}</li>)}</ol></> : null}</DetailView> : null}</>}
+      </>}
+      {route === 'result' && detailIndex !== null && workout.exercises[detailIndex] && <><h1 id="activity-result-heading" tabIndex={-1}>Recorded: {workout.exercises[detailIndex].name}</h1><WorkoutReview readOnly exercise={workout.exercises[detailIndex]} library={library} workouts={workouts} onOpenExercise={onSaveLibrary ? openCanonical : undefined} onSave={() => {}}/></>}
+    </section>}
+    {(route === 'workout' || route === 'result') && !workout && <section><h1 id="workout-review-heading" tabIndex={-1}>Workout unavailable</h1><p>The exact workout is no longer available. Return to Activity to review the current records.</p></section>}
+    {canonicalTarget && onSaveLibrary && <div hidden={route !== 'library'}><ExerciseLibrary detailOnly hideDetailReturn detailHeadingId="activity-library-heading" active={route === 'library'} exercises={library} workouts={workouts} target={canonicalTarget} onSave={onSaveLibrary} onDelete={onDeleteExercise} onSelectExercise={handleLibrarySelection} onDirty={handleLibraryDirty} onOpenWorkout={openOccurrence}/></div>}
+  </div>
 }

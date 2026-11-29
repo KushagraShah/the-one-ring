@@ -2,13 +2,14 @@ import { ChoiceSelect } from '../ChoiceSelect'
 import { DetailView } from '../DetailView'
 import { useScopedConfirm } from '../AppDialog'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Plus } from 'lucide-react'
+import { MoreHorizontal, Plus } from 'lucide-react'
 import type { Workout } from './WorkoutSession'
 import { ExerciseDetails } from './ExerciseDetails'
 import { Sheet } from './Sheet'
 import { useDraftCapture } from '../app/DraftCapture'
 import { classificationLabel, duplicateCandidates, exerciseMatches, labelKey, uniqueLabels, type ExerciseClassification } from './classification'
 import { libraryBrowseView } from './libraryBrowseView'
+import './activity-refinement.css'
 
 export type Exercise = { id?: string; name: string; equipment: string; sets: string; kind?: 'strength' | 'cardio'; note?: string; instructions?: string; video?: string; tags?: string[]; classification?: ExerciseClassification; archived?: boolean; alternatives?: string[]; rotationGroupId?: string; rotationMode?: 'primary' | 'complement'; plannedName?: string; plannedId?: string; routineSlotId?: string; sessionSlotId?: string; sessionItemId?: string; sessionSource?: 'planned' | 'cycle' | 'substitution' | 'extra' }
 
@@ -23,6 +24,8 @@ type Props = {
   onReturn?: () => void
   onOpenWorkout?: React.ComponentProps<typeof ExerciseDetails>['onOpenWorkout']
   onOpenHistory?: (exerciseId: string) => void
+  onSelectExercise?: (exercise: Exercise) => void
+  detailHeadingId?: string
   active?: boolean
   detailOnly?: boolean
   hideDetailReturn?: boolean
@@ -32,9 +35,11 @@ type Props = {
 
 const empty: Exercise = { name: '', equipment: '', sets: '', note: '', instructions: '', video: '' }
 const tagColor = (tag: string) => [...tag.toLowerCase()].reduce((sum, char) => sum + char.charCodeAt(0), 0) % 5
+const equipmentLabel = (exercise: Exercise) => uniqueLabels([exercise.classification?.equipment || '', exercise.equipment].filter(Boolean)).join(' · ')
+const organizationLabel = (exercise: Exercise) => uniqueLabels([exercise.classification?.muscle || '', exercise.classification?.familyName || ''].filter(Boolean)).join(' · ')
 const useCommitEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 
-export function ExerciseLibrary({ exercises, workouts, onSave, onDirty, target, onReturn, onOpenWorkout, onOpenHistory, onDelete, active = true, detailOnly = false, hideDetailReturn = false, notice }: Props) {
+export function ExerciseLibrary({ exercises, workouts, onSave, onDirty, target, onReturn, onOpenWorkout, onSelectExercise, detailHeadingId, onDelete, active = true, detailOnly = false, hideDetailReturn = false, notice }: Props) {
   const confirmAction = useScopedConfirm()
   const container = useRef<HTMLDivElement>(null)
   const scopeId = useId()
@@ -69,7 +74,7 @@ export function ExerciseLibrary({ exercises, workouts, onSave, onDirty, target, 
   const [roleText, setRoleText] = useState('')
   const [familyName, setFamilyName] = useState('')
   const [tagText, setTagText] = useState('')
-  const [selected, setSelected] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string | null>(() => target?.exerciseId || null)
   const [sort, setSort] = useState('name')
   const [page, setPage] = useState(0)
   const [reviewing, setReviewing] = useState(false)
@@ -82,6 +87,7 @@ export function ExerciseLibrary({ exercises, workouts, onSave, onDirty, target, 
     setTagText((exercise.tags || []).join(',')); setSecondaryText((exercise.classification?.secondaryMuscles || []).join(',')); setSessionText((exercise.classification?.sessions || []).join(',')); setRoleText((exercise.classification?.roles || []).join(',')); setFamilyName(exercise.classification?.familyName || '')
   }
   const selectedExercise = exercises.find(item => (item.id || item.name) === selected)
+  useEffect(() => { if (selectedExercise) onSelectExercise?.(selectedExercise) }, [selectedExercise, onSelectExercise])
   const candidates = useMemo(() => selectedExercise && reviewing ? duplicateCandidates(selectedExercise, exercises) : [], [selectedExercise, exercises, reviewing])
   const candidatePages = Math.max(1, Math.ceil(candidates.length / 40))
   const currentCandidatePage = Math.min(candidatePage, candidatePages - 1)
@@ -91,7 +97,7 @@ export function ExerciseLibrary({ exercises, workouts, onSave, onDirty, target, 
     if (!target) return
     if (target.create) { setOriginalName(null); setBaseline(empty); setEditing({ ...empty }); initializeFields(empty); setError('') }
     else if (target.exerciseId) setSelected(target.exerciseId)
-  }, [target?.key])
+  }, [target?.key, target?.exerciseId])
   const facetValues = (exercise: Exercise, field: string): string[] => {
     const c = exercise.classification
     if (field === 'kind') return c?.kind ? [c.kind] : []
@@ -141,6 +147,7 @@ export function ExerciseLibrary({ exercises, workouts, onSave, onDirty, target, 
     if (!selected) setSelected(saved.id || saved.name)
     setEditing(null); setError('')
   }
+  if (detailOnly && target?.exerciseId && selected && !selectedExercise) return <section hidden={!active}><h1>Library entry unavailable</h1><p>The exact entry was removed or is unavailable. Recorded workout snapshots are retained.</p></section>
   return <div id={scopeId} data-library-scope ref={container} hidden={!active} className={detailOnly ? 'contextual-library' : undefined}>
     <div hidden={Boolean(selectedExercise)} className="library-heading"><h1>Exercise library<span className="accent">.</span></h1><button className="primary" onClick={() => { setOriginalName(null); setBaseline(empty); setEditing({ ...empty }); initializeFields(empty); setError('') }}><Plus size={16}/> New exercise</button>{onReturn && <button className="outline-button" onClick={onReturn}>Return to task</button>}</div>
     {editing && <Sheet title={originalName ? 'Edit exercise' : 'New exercise'} onClose={closeEditor}><form noValidate className="library-form" onSubmit={submit}>
@@ -165,26 +172,26 @@ export function ExerciseLibrary({ exercises, workouts, onSave, onDirty, target, 
        {error && <p id={errorId} role="alert" className="auth-message">{error}</p>}
       <div className="library-actions"><button className="primary">Save exercise</button><button className="outline-button" type="button" onClick={closeEditor}><span aria-hidden="true">×</span> Cancel</button></div>
     </form></Sheet>}
-    <div hidden={Boolean(selectedExercise)}><div className="library-filters"><label>Search<input type="search" placeholder="Search all exercise facets" value={search} onChange={event => setSearch(event.target.value)}/></label>{filterFields.map(field => <label key={field}>{field[0].toUpperCase() + field.slice(1)}<ChoiceSelect label={field} value={filters[field] || ''} onChange={value => setFilters({ ...filters, [field]: value })}><option value="">All</option><option value="__unclassified">Unclassified</option>{uniqueLabels(exercises.flatMap(exercise => facetValues(exercise, field))).sort((a, b) => a.localeCompare(b)).map(value => <option key={labelKey(value)} value={labelKey(value)}>{value}</option>)}</ChoiceSelect></label>)}<label>Status<ChoiceSelect label="Status" value={status} onChange={setStatus}><option value="active">Active</option><option value="archived">Archived</option><option value="all">All</option></ChoiceSelect></label><label>Browse<ChoiceSelect label="Browse" value={browse} onChange={setBrowse}><option value="flat">Flat list</option><option value="grouped">Muscle → family → variant</option></ChoiceSelect></label><label>Sort<ChoiceSelect label="Sort exercises" value={sort} onChange={setSort}><option value="name">Name</option><option value="muscle">Muscle group</option><option value="equipment">Equipment</option></ChoiceSelect></label><button className="outline-button" onClick={() => { setSearch(''); setFilters({}); setStatus('active'); setSort('name'); setBrowse('flat') }}>Clear filters</button></div>
+    <div hidden={Boolean(selectedExercise)}><div className="progress-tabs library-status-tabs" aria-label="Library status"><button className={status === 'active' ? 'active' : ''} aria-pressed={status === 'active'} onClick={() => setStatus('active')}>Active</button><button className={status === 'archived' ? 'active' : ''} aria-pressed={status === 'archived'} onClick={() => setStatus('archived')}>Archived</button></div><div className="library-filters"><label>Search<input type="search" placeholder="Search exercise facets" value={search} onChange={event => setSearch(event.target.value)}/></label>{filterFields.map(field => <label key={field}>{field[0].toUpperCase() + field.slice(1)}<ChoiceSelect label={field} value={filters[field] || ''} onChange={value => setFilters({ ...filters, [field]: value })}><option value="">All</option><option value="__unclassified">Unclassified</option>{uniqueLabels(exercises.flatMap(exercise => facetValues(exercise, field))).sort((a, b) => a.localeCompare(b)).map(value => <option key={labelKey(value)} value={labelKey(value)}>{value}</option>)}</ChoiceSelect></label>)}<label>Browse<ChoiceSelect label="Browse" value={browse} onChange={setBrowse}><option value="flat">Flat list</option><option value="grouped">Muscle → family → variant</option></ChoiceSelect></label><label>Sort<ChoiceSelect label="Sort exercises" value={sort} onChange={setSort}><option value="name">Name</option><option value="muscle">Muscle group</option><option value="equipment">Equipment</option></ChoiceSelect></label>{(search || Object.values(filters).some(Boolean) || sort !== 'name') && <button className="text-button" onClick={() => { setSearch(''); setFilters({}); setSort('name') }}>Clear filters</button>}</div>
     {browse === 'grouped' && <nav className="library-actions" aria-label="Browse path">
       {selectedMuscle ? <button type="button" className="back-link" onClick={() => browseTo(null)}>Muscles</button> : <span aria-current="page">Muscles</span>}
       {selectedMuscle && <><span aria-hidden="true">›</span>{selectedFamily ? <button type="button" className="back-link" onClick={() => browseTo(selectedMuscle.key)}>{groupMuscleName}</button> : <span aria-current="page">{groupMuscleName}</span>}</>}
       {selectedFamily && <><span aria-hidden="true">›</span><span aria-current="page">{groupFamilyName}</span></>}
     </nav>}
-    <p className="library-count" ref={count} tabIndex={-1} role="status">{groups ? `${total} ${selectedMuscle ? 'families' : 'muscle groups'}` : `${total} ${total === 1 ? 'variant' : 'variants'}`}{browse === 'grouped' ? ` · ${visible.length} matching exercises in library` : ''} · Archiving hides an exercise here without changing routines or history.</p>
+    <p className="library-count" ref={count} tabIndex={-1} role="status">{groups ? `${total} ${selectedMuscle ? 'families' : 'muscle groups'}` : `${total} ${total === 1 ? 'variant' : 'variants'}`}{browse === 'grouped' ? ` · ${visible.length} matching exercises` : ''}</p>
     {groups && <div className="library-list" aria-label={selectedMuscle ? `Families for ${groupMuscleName}` : 'Muscle groups'}>
       {groups.slice(currentPage * 40, (currentPage + 1) * 40).map(group => <button key={group.key} type="button" className="sheet-row" onClick={() => browseTo(selectedMuscle ? selectedMuscle.key : group.key, selectedMuscle ? group.key : null)}><span><strong>{group.label}</strong><small>{group.count} {group.count === 1 ? 'variant' : 'variants'}{selectedMuscle && families.filter(item => labelKey(item.label) === labelKey(group.label)).length > 1 ? ` · Includes ${browseView.muscleExercises.find(exercise => (exercise.classification?.familyId || '') === group.key)?.name || 'unclassified variants'}` : ''}</small></span><span aria-hidden="true">›</span></button>)}
       {!groups.length && <p>No groups match the current filters.</p>}
     </div>}
     {!groups && <div className="library-list">
-      <div className="library-column-headings" aria-hidden="true"><span>Exercise / variant</span><span>Equipment</span><span>Muscle / family</span><span>Tags / status</span></div>
+      <div className="library-column-headings" aria-hidden="true"><span>Exercise / variant</span><span>Equipment</span><span>Muscle / family</span><span>Tags</span></div>
       {variants.length === 0 && <p>{exercises.length === 0 ? 'Your library is empty. Create an exercise to get started.' : 'No exercises match. Clear filters or show archived exercises.'}</p>}
       {variants.slice(currentPage * 40, (currentPage + 1) * 40).map(exercise => <button className="library-row" key={exercise.id || exercise.name} onClick={event => { rowOrigin.current = { focus: event.currentTarget, scroll: window.scrollY }; setSelected(exercise.id || exercise.name); setReviewing(false); window.scrollTo(0, 0) }}>
         <span><strong>{exercise.name}</strong></span>
-        <span className="library-desktop-meta"><small><span className="category-chip">Equipment: {classificationLabel(exercise, 'equipment')}</span>{exercise.equipment ? ` · ${exercise.equipment}` : ''}</small></span>
-        <span className="library-desktop-meta"><small>Muscle: {classificationLabel(exercise, 'muscle')} · Family: {exercise.classification?.familyName || 'Unclassified'}</small></span>
-        <span className="library-desktop-meta"><small>{exercise.archived ? 'Archived' : 'Active'} {exercise.tags?.map(tag => <span key={tag} className={`category-chip category-${tagColor(tag)}`}>Tag: {tag}</span>)}</small></span>
-        <span className="library-phone-meta"><small><span className="category-chip">Equipment: {classificationLabel(exercise, 'equipment')}</span>{exercise.equipment ? ` · ${exercise.equipment}` : ''} · Muscle: {classificationLabel(exercise, 'muscle')} · Family: {exercise.classification?.familyName || 'Unclassified'}{exercise.archived ? ' · Archived' : ''}{exercise.tags?.length ? ` · Tags: ${exercise.tags.join(', ')}` : ''}</small></span>
+        <span className="library-desktop-meta"><small>{equipmentLabel(exercise)}</small></span>
+        <span className="library-desktop-meta"><small>{organizationLabel(exercise)}</small></span>
+        <span className="library-desktop-meta"><small>{exercise.tags?.map(tag => <span key={tag} className={`category-chip category-${tagColor(tag)}`}>{tag}</span>)}</small></span>
+        <span className="library-phone-meta"><small>{[equipmentLabel(exercise), organizationLabel(exercise), exercise.tags?.join(', ')].filter(Boolean).join(' · ')}</small></span>
         <span aria-hidden="true">›</span>
       </button>)}
     </div>}
@@ -192,22 +199,18 @@ export function ExerciseLibrary({ exercises, workouts, onSave, onDirty, target, 
     </div>
     {selectedExercise && <div className="library-detail">
       {!hideDetailReturn && <button className="back-link" onClick={() => { if (detailOnly && onReturn) onReturn(); else { setSelected(null); requestAnimationFrame(() => { window.scrollTo(0, rowOrigin.current?.scroll || 0); rowOrigin.current?.focus.focus({ preventScroll: true }) }) } }}>{detailOnly ? '← Return to previous view' : '← Return to exercises'}</button>}
-      <h1>{selectedExercise.name}</h1>
+      <header className="library-detail-heading"><h1 id={detailHeadingId} tabIndex={-1}>{selectedExercise.name}</h1><DetailView title="Manage exercise" trigger={<MoreHorizontal size={20}/>} triggerLabel={`Manage ${selectedExercise.name}`} closeOnAction><div className="management-actions">
+        <button className="outline-button" onClick={() => { setBaseline(selectedExercise); setOriginalName(selectedExercise.name); setEditing({ ...selectedExercise }); initializeFields(selectedExercise); setError('') }}>Edit exercise</button>
+        <button className="outline-button" onClick={() => { const { id: _id, archived: _archived, ...copy } = selectedExercise; setBaseline(empty); setOriginalName(null); setEditing({ ...copy, name: `${copy.name} variant` }); initializeFields(copy); setError('') }}>Create variant</button>
+        <button className="outline-button" onClick={() => setReviewing(true)}>Review similar exercises</button>
+        <button className="outline-button" onClick={() => onSave(exercises.map(item => item === selectedExercise ? { ...item, archived: !item.archived } : item))}>{selectedExercise.archived ? 'Unarchive' : 'Archive'}</button>
+        {onDelete && <button className="outline-button danger-action" onClick={() => onDelete(selectedExercise)}>Delete exercise permanently</button>}</div></DetailView></header>
       {notice && <p role="status">{notice}</p>}
-      <p>Kind: {selectedExercise.classification?.kind || 'Unclassified'} · Primary muscle: {classificationLabel(selectedExercise, 'muscle')} · Secondary muscles: {selectedExercise.classification?.secondaryMuscles?.join(', ') || 'Unclassified'} · Family: {selectedExercise.classification?.familyName || 'Unclassified'} · Equipment: {classificationLabel(selectedExercise, 'equipment')} · Sessions: {selectedExercise.classification?.sessions?.join(', ') || 'Unclassified'} · Roles: {selectedExercise.classification?.roles?.join(', ') || 'Unclassified'}</p>
+      <p className="library-detail-metadata">{uniqueLabels([selectedExercise.classification?.kind || '', organizationLabel(selectedExercise), equipmentLabel(selectedExercise), ...(selectedExercise.classification?.secondaryMuscles || []), ...(selectedExercise.classification?.sessions || []), ...(selectedExercise.classification?.roles || [])].filter(Boolean)).join(' · ')}{selectedExercise.archived ? ' · Archived' : ''}</p>
       <div className="library-tags">{selectedExercise.tags?.map(tag => <span key={tag}>{tag}</span>)}</div>
       <ExerciseDetails key={selectedExercise.id || selectedExercise.name} inline paused={!active} exercise={selectedExercise} workouts={workouts} onOpenWorkout={onOpenWorkout}/>
-      {selectedExercise.id && onOpenHistory && <button className="outline-button" onClick={() => onOpenHistory(selectedExercise.id!)}>All recorded history</button>}
-      <div className="library-actions">
-        <button className="outline-button" onClick={() => { setBaseline(selectedExercise); setOriginalName(selectedExercise.name); setEditing({ ...selectedExercise }); initializeFields(selectedExercise); setError('') }}>Edit exercise</button>
-        <DetailView title="Manage exercise" trigger="More actions" closeOnAction><div className="management-actions"><button className="outline-button" onClick={() => { const { id: _id, archived: _archived, ...copy } = selectedExercise; setBaseline(empty); setOriginalName(null); setEditing({ ...copy, name: `${copy.name} variant` }); initializeFields(copy); setError('') }}>Create variant</button>
-        <button className="outline-button" onClick={() => setReviewing(true)}>Review similar exercises</button>
-         <button className="outline-button" onClick={() => onSave(exercises.map(item => item === selectedExercise ? { ...item, archived: !item.archived } : item))}>{selectedExercise.archived ? 'Unarchive' : 'Archive'}</button>
-         {onDelete && <button className="outline-button danger-action" onClick={() => onDelete(selectedExercise)}>Delete exercise permanently</button>}</div></DetailView>
-      </div>
-      {reviewing && <div className="candidate-review">
+      {reviewing && <Sheet title="Related variants" onClose={() => setReviewing(false)}><div className="candidate-review">
         <h3 ref={candidateHeading} tabIndex={-1}>Possible duplicates or related variants</h3>
-        <p>Review only: these entries keep separate identities and histories. Correct a recorded identity from its workout when needed.</p>
         <p>{candidates.length} candidates · Page {currentCandidatePage + 1} of {candidatePages}</p>
         {candidates.slice(currentCandidatePage * 40, (currentCandidatePage + 1) * 40).map(item => <button type="button" className="sheet-row" key={item.id || item.name} onClick={() => { setSelected(item.id || item.name); setReviewing(false) }}><span><strong>{item.name}</strong><small>{item.equipment || 'No equipment specified'} · {classificationLabel(item, 'form')}</small></span><span aria-hidden="true">›</span></button>)}
         {!candidates.length && <p>No candidates found.</p>}
@@ -215,8 +218,7 @@ export function ExerciseLibrary({ exercises, workouts, onSave, onDirty, target, 
           <button className="outline-button" disabled={currentCandidatePage === 0} onClick={() => { setCandidatePage(currentCandidatePage - 1); requestAnimationFrame(() => candidateHeading.current?.focus()) }}>Previous candidates</button>
           <button className="outline-button" disabled={currentCandidatePage === candidatePages - 1} onClick={() => { setCandidatePage(currentCandidatePage + 1); requestAnimationFrame(() => candidateHeading.current?.focus()) }}>Next candidates</button>
         </div>}
-        <button className="outline-button" onClick={() => setReviewing(false)}>Keep separate</button>
-      </div>}
+      </div></Sheet>}
     </div>}
   </div>
 }

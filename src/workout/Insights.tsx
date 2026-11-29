@@ -1,16 +1,11 @@
-import { ChoiceSelect } from '../ChoiceSelect'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import type { Workout } from './WorkoutSession'
 import { InfoTip } from '../InfoTip'
-import { formatWorkoutDate } from './workoutDates'
 import { inInsightPeriod, useInsightNow } from './insightPeriods'
 import { legacyResultEligible } from './resultRules'
 import { workoutHistory, occurrenceKey, type HistoryRecord, type OccurrenceRef, type createHistorySelectors } from './historySelectors'
-import { EvidenceView } from './InsightRecords'
-import { formatResult } from './ResultTable'
 
 export type ActivityMetric = 'sessions' | 'days' | 'weeks' | 'results' | 'exercises'
-const metricLabels: Record<ActivityMetric, string> = { sessions: 'workouts', days: 'training dates', weeks: 'active weeks', results: 'recorded results', exercises: 'distinct variants and older names' }
 function weekKey(record: HistoryRecord) {
   const parsed = record.date
   if (parsed.precision === 'invalid') return ''
@@ -54,34 +49,12 @@ export function workoutInsights(workouts: Workout[], days: number, now = new Dat
   return summarize(workoutHistory.derived(workouts, now, legacyResultEligible).filter(record => inInsightPeriod(record.workout.date, days, now, offset)))
 }
 
-function Contributors({ records, onOpen }: { records: HistoryRecord[]; onOpen: (ref: OccurrenceRef) => void }) {
-  const [page, setPage] = useState(0)
-  const pages = Math.max(1, Math.ceil(records.length / 10))
-  const current = Math.min(page, pages - 1)
-  return <><p>{records.length} contributing {records.length === 1 ? 'result' : 'results'}</p>{records.slice(current * 10, (current + 1) * 10).map(record => <button className="evidence-row" key={occurrenceKey(record.ref)} data-occurrence={occurrenceKey(record.ref)} data-history-focus={occurrenceKey(record.ref)} onClick={() => onOpen(record.ref)}><time>{formatWorkoutDate(record.workout.date)}</time><span>{record.exercise.name} · {formatResult(record.exercise.sets, record.exercise.cardio) || 'Not completed'}{record.exercise.note && <small>{record.exercise.note}</small>}</span><span aria-hidden="true">›</span></button>)}{pages > 1 && <div><button disabled={current === 0} onClick={() => setPage(current - 1)}>Previous results</button> Page {current + 1} of {pages} <button disabled={current === pages - 1} onClick={() => setPage(current + 1)}>Next results</button></div>}</>
-}
-
-function Evidence({ title, records, metric, onOpen, paused }: { title: string; paused?: boolean; records: HistoryRecord[]; metric: ActivityMetric; onOpen: (ref: OccurrenceRef) => void }) {
-  const [page, setPage] = useState(0)
-  const groups = useMemo(() => activityGroups(records, metric), [records, metric])
-  const pages = Math.max(1, Math.ceil(groups.length / 10))
-  const current = Math.min(page, pages - 1)
-  return <EvidenceView title={title} trigger={metric === 'days' ? 'View training dates' : metric === 'weeks' ? 'View active weeks' : 'View workouts'} paused={paused}><p>{groups.length} {metricLabels[metric]} · {records.length} contributing results</p>{!groups.length && <p>No contributing records in this period.</p>}{groups.slice(current * 10, (current + 1) * 10).map(group => <section key={group.key}><h3>{group.label}</h3><Contributors records={group.records} onOpen={onOpen}/></section>)}{pages > 1 && <div><button disabled={current === 0} onClick={() => setPage(current - 1)}>Previous groups</button> Page {current + 1} of {pages} <button disabled={current === pages - 1} onClick={() => setPage(current + 1)}>Next groups</button></div>}</EvidenceView>
-}
-
-export function Insights({ workouts, history = workoutHistory, onOpen, paused }: { workouts: Workout[]; paused?: boolean; history?: ReturnType<typeof createHistorySelectors>; onOpen?: (ref: OccurrenceRef, days: number, offset?: number) => void }) {
-  const [days, setDays] = useState(28)
+export function Insights({ workouts, history = workoutHistory, days = 28, offset = 0 }: { workouts: Workout[]; days?: number; offset?: number; paused?: boolean; history?: ReturnType<typeof createHistorySelectors>; onOpen?: (ref: OccurrenceRef, days: number, offset?: number) => void }) {
   const now = useInsightNow()
   const eligible = useMemo(() => history.derived(workouts, now, legacyResultEligible), [history, workouts, now])
-  const evidence = useMemo(() => eligible.filter(record => inInsightPeriod(record.workout.date, days, now)), [eligible, days, now])
-  const priorEvidence = useMemo(() => days === Infinity ? [] : eligible.filter(record => inInsightPeriod(record.workout.date, days, now, days)), [eligible, days, now])
+  const evidence = useMemo(() => eligible.filter(record => inInsightPeriod(record.workout.date, days, now, offset)), [eligible, days, now, offset])
+  const priorEvidence = useMemo(() => days === Infinity ? [] : eligible.filter(record => inInsightPeriod(record.workout.date, days, now, offset + days)), [eligible, days, now, offset])
   const result = useMemo(() => summarize(evidence), [evidence])
   const previous = useMemo(() => days === Infinity ? null : summarize(priorEvidence), [days, priorEvidence])
-  return <section className="workout-insights"><div className="workout-insights-header"><div><div className="context-label">YOUR ACTIVITY</div><h2>Activity insights <InfoTip label="About activity insights">Counts use local calendar days, including today. Workouts need at least one recorded result, including older two-set records. Active weeks run Monday–Sunday. Skips, unfinished results, invalid dates and future workouts are excluded. Day names are saved labels. Older names do not establish exact variant identity.</InfoTip></h2></div></div>
-    <label className="insights-period"><span>Period</span><ChoiceSelect label="Period" value={String(days)} onChange={value => setDays(Number(value))}><option value="Infinity">All time</option><option value="28">Last 28 days</option><option value="90">Last 90 days</option><option value="365">Last 365 days</option></ChoiceSelect></label>
-    <div className="insight-summary">{(['sessions', 'weeks', 'days'] as const).map(metric => <div key={metric}><strong>{result[metric]}</strong><span>{metricLabels[metric]}</span>{metric === 'sessions' && previous && <small>{previous.sessions} in previous {days} days</small>}{onOpen && <Evidence key={`${metric}:${days}`} title={`${metricLabels[metric]} in selected period`} metric={metric} paused={paused} records={evidence} onOpen={ref => onOpen(ref, days)}/>}</div>)}</div>
-    {!result.sessions && <p className="context-empty">No recorded results in this period. Skipped and unfinished records remain in workout logs.</p>}
-    {onOpen && previous && <Evidence key={`previous:${days}`} title={`Workouts in previous ${days} days`} metric="sessions" paused={paused} records={priorEvidence} onOpen={ref => onOpen(ref, days, days)}/>}
-
-  </section>
+  return <section className="activity-summary" aria-label="Training summary"><p><strong>{result.sessions} workouts with results</strong>{previous && <span> · {previous.sessions} in preceding {days} days</span>}<InfoTip label="About training summary">Counts require a completed result. Skips, unfinished results, invalid dates and future workouts remain in the database but do not count as training. Weeks run Monday–Sunday.</InfoTip></p><p className="history-count">{result.days} training dates · {result.weeks} active weeks</p></section>
 }

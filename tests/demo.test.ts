@@ -6,6 +6,9 @@ import { demoWorkoutBackup, seedDemoWorkouts } from '../src/workout/demo'
 import { memoryStorage } from '../src/workout/online'
 import { parseBackup } from '../src/workout/backup'
 import { recentPerformances } from '../src/workout/sessionLogic'
+import { sampleDays } from '../src/workout/sampleDays'
+import { recordedCycleSelections } from '../src/workout/cycleSelections'
+import { advanceRotations, remainingRotationOptions } from '../src/workout/rotations'
 
 const exercise = (name: string) => ({ name, equipment: 'Example machine', sets: '' })
 const days = [
@@ -37,4 +40,29 @@ test('demo habit history is valid, eligible, varied and not in the future', () =
   assert.deepEqual(new Set(data.entries.map(entry => entry.outcome)), new Set(['done', 'partial', 'missed', 'skipped']))
   assert.ok(data.entries.every(entry => entry.date <= localDate(today) && eligible(data.habits.find(habit => habit.id === entry.habitId)!, entry.date)))
   assert.ok(data.entries.some(entry => entry.date === localDate(today)))
+})
+
+test('demo exercise cycle definitions, current coverage and authored history share exact identities', () => {
+  const backup = demoWorkoutBackup(sampleDays, today)
+  assert.deepEqual(parseBackup(JSON.stringify(backup)), JSON.parse(JSON.stringify(backup)))
+  const routine = backup.routines!.routines[0]
+  const cycle = routine.rotations![0]
+  const events = recordedCycleSelections(backup.data.workouts).sort((a, b) => a.at.localeCompare(b.at))
+  assert.equal(events.length, 3)
+  assert.deepEqual(events.map(event => event.exerciseId), [cycle.options[0], cycle.options[1], cycle.options[0]])
+  assert.deepEqual(remainingRotationOptions(cycle), [cycle.options[1]])
+  for (const event of events) {
+    const session = backup.data.workouts.find(workout => workout.id === event.workoutId)!
+    const result = session.exercises.find(result => result.id === event.resultId)!
+    assert.equal(result.exerciseId, event.exerciseId)
+    assert.equal(session.routineId, routine.id)
+    assert.ok(cycle.days!.includes(session.day))
+    assert.equal(result.cycleSelectionAt, session.date)
+    assert.equal(session.plan!.find(item => item.slotId === result.sessionSlotId)?.cycleId, cycle.id)
+  }
+  const chosen = backup.library!.find(exercise => exercise.id === cycle.options[1])!
+  const completed = { ...chosen, rotationGroupId: cycle.id, cycleSelectionId: cycle.id }
+  assert.deepEqual(advanceRotations([cycle], [completed], [chosen.name])[0].remainingIds, cycle.options, 'finishing the due choice starts a fresh pass')
+  assert.equal(advanceRotations([cycle], [completed], [])[0], cycle, 'unfinished or cancelled selection does not advance')
+  assert.equal(advanceRotations([cycle], [{ ...chosen, rotationGroupId: cycle.id }], [chosen.name])[0], cycle, 'a normal replacement cannot advance coverage')
 })

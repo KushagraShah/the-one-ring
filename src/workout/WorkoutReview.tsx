@@ -58,7 +58,7 @@ export function WorkoutReview({ exercise, library, workouts, onSave, onOpenExerc
     <span>{status}{highlighted ? ' · Selected result' : ''}</span>
     {exercise.skipped && (exercise.sets.length > 0 || exercise.cardio) && <small>Retained recorded values (excluded from training summaries)</small>}
     <RecordedEvidence exercise={exercise}/>
-    {exercise.exerciseId && onOpenExercise && <button className="text-button" onClick={() => onOpenExercise(exercise.exerciseId!)}>Exercise library</button>}
+    {exercise.exerciseId && onOpenExercise && <a href={`#library-${exercise.exerciseId}`} data-history-focus={`library-${exercise.exerciseId}`} onClick={event => { event.preventDefault(); onOpenExercise(exercise.exerciseId!) }}>Library: {library.find(item => item.id === exercise.exerciseId)?.name || exercise.name}</a>}
     {exercise.correctedFrom && <small>Originally recorded as: {exercise.correctedFrom.name}{exercise.correctedFrom.equipment ? ` · ${exercise.correctedFrom.equipment}` : ''}{exercise.correctedFrom.exerciseId ? ' (exact variant)' : ' (exact variant unknown)'}</small>}
     {exercise.plannedName && <small>Originally planned: {exercise.plannedName}{exercise.plannedId ? ' (exact variant)' : ' (exact variant not recorded)'}</small>}
     {completed && !readOnly && <button className="text-button review-correct" onClick={() => setCorrecting(true)}>Change recorded exercise</button>}

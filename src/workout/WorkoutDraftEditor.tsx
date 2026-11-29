@@ -10,6 +10,7 @@ import { ResultEditor } from './ResultEditor'
 import { ResultTable } from './ResultTable'
 import { Sheet } from './Sheet'
 import { resultCorrectionDirty } from './WorkoutReview'
+import { InfoTip } from '../InfoTip'
 import { applyWorkoutCorrection, correctionDate, correctExerciseIdentity, createWorkoutCorrection, stageCorrectionResult, workoutCorrectionDirty, workoutCorrectionIssues, type CorrectionResult } from './workoutCorrections'
 
 type Props = {
@@ -81,7 +82,7 @@ export function WorkoutDraftEditor({ workout, library, onSave, onCancel, onDirty
   const errors = submitted ? [...(dateInvalid ? ['Enter a valid workout date.'] : []), ...issues.flatMap((row, index) => row.map(issue => `${draft.results[index].exercise.name}: ${issue.message}`))] : []
   return <section className="workout-correction" aria-labelledby={`${id}-heading`}>
     <h2 ref={heading} id={`${id}-heading`} tabIndex={-1}>Edit workout</h2>
-    <p id={`${id}-date-help`}>The date applies to every result. All result, note and exercise changes stay in this draft until you save the whole workout. Original plan, start time and cycle progress remain unchanged.</p>
+    <p id={`${id}-date-help`}>Save applies the date, results and notes together. <InfoTip label="About workout corrections">The date applies to every result. Exercise identity corrections retain the original identity. Original plan, start time and cycle progress remain unchanged.</InfoTip></p>
     {stale && <p role="alert">The saved workout or workspace changed while you were editing. Your draft is retained; preserve it before cancelling and reopening the latest workout.</p>}
     {saveBlockedReason && <p role="alert">{saveBlockedReason} Your workout draft is retained.</p>}
     {saveError && <p role="alert">{saveError}</p>}

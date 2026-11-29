@@ -27,6 +27,7 @@ import { ExerciseDetails } from './ExerciseDetails'
 import { HistorySurfaceProvider } from './InsightRecords'
 import { WorkoutReceipt } from './WorkoutReceipt'
 import { cycleCompletionMetadata, recordedCycleSelections } from './cycleSelections'
+import { sessionStartDates, sessionFinishDates } from './workoutDates'
 import './workout-redesign.css'
 import './result-editor.css'
 import './cycle-editor.css'
@@ -92,7 +93,7 @@ const WorkoutApp = forwardRef<WorkoutHandle, { identity: Identity; view: View; o
   })
   const currentBook = (): RoutineBook => ({ ...book, routines: book.routines.map(routine => routine.id === book.active ? { ...routine, days, completed: data.completed, skippedDays: data.skippedDays || [] } : routine) })
   const rotations = book.routines.find(routine => routine.id === book.active)?.rotations || []
-  const recordCycle = (events: Omit<CycleEvent, 'id' | 'at'>[], nextRotations?: Rotation[]) => { const updated = currentBook(); setBook({ ...updated, routines: updated.routines.map(routine => routine.id === updated.active ? { ...routine, rotations: nextRotations || routine.rotations, cycleHistory: [...(routine.cycleHistory || []), ...events.map(event => ({ ...event, routineName: routine.name, daysSnapshot: days.map(day => ({ id: day.id, name: day.name })), completedBefore: [...data.completed], skippedBefore: [...(data.skippedDays || [])], id: crypto.randomUUID(), at: new Date().toISOString() }))] } : routine) }) }
+  const recordCycle = (events: Omit<CycleEvent, 'id' | 'at'>[], nextRotations?: Rotation[], at = new Date().toISOString()) => { const updated = currentBook(); setBook({ ...updated, routines: updated.routines.map(routine => routine.id === updated.active ? { ...routine, rotations: nextRotations || routine.rotations, cycleHistory: [...(routine.cycleHistory || []), ...events.map(event => ({ ...event, routineName: routine.name, daysSnapshot: days.map(day => ({ id: day.id, name: day.name })), completedBefore: [...data.completed], skippedBefore: [...(data.skippedDays || [])], id: crypto.randomUUID(), at }))] } : routine) }) }
   useEffect(() => { localStorage.setItem(bookKey, JSON.stringify(currentBook())) }, [book, days, data.completed, data.skippedDays])
   const libraryKey = `${storageKey}-library`
   const [library, setLibrary] = useState<Exercise[]>(() => {
@@ -297,16 +298,16 @@ const WorkoutApp = forwardRef<WorkoutHandle, { identity: Identity; view: View; o
     if (new Set(exercises.map(exercise => exercise.name)).size !== exercises.length) { void showMessage('This rotation produces the same exercise twice on this day. Adjust the routine or rotation before starting.'); return }
     const plan = day ? exercises.map(exercise => ({ slotId: exercise.sessionSlotId, name: exercise.name, exerciseId: exercise.id, equipment: exercise.equipment, cycleId: exercise.rotationGroupId, cycleName: rotations.find(group => group.id === exercise.rotationGroupId)?.name })) : []
     const routine = book.routines.find(item => item.id === book.active)
-    save({ ...data, session: { id: crypto.randomUUID(), day: day?.name || 'Free workout', dayId: day?.id, startedAt: new Date().toISOString(), routineId: day ? routine?.id : undefined, routineName: day ? routine?.name : undefined, plan, exercises, entries: Object.fromEntries(exercises.map(e => [e.name, startingSets(e, data.workouts)])), skipped: [], warmups: [], cardio: Object.fromEntries(exercises.map(e => { const prev = previousFor(data.workouts, e)?.cardio; return [e.name, prev ? { ...prev, done: false } : { duration: '', speed: '', incline: '', done: false }] })) } })
+    save({ ...data, session: { id: crypto.randomUUID(), day: day?.name || 'Free workout', dayId: day?.id, ...sessionStartDates(new Date()), routineId: day ? routine?.id : undefined, routineName: day ? routine?.name : undefined, plan, exercises, entries: Object.fromEntries(exercises.map(e => [e.name, startingSets(e, data.workouts)])), skipped: [], warmups: [], cardio: Object.fromEntries(exercises.map(e => { const prev = previousFor(data.workouts, e)?.cardio; return [e.name, prev ? { ...prev, done: false } : { duration: '', speed: '', incline: '', done: false }] })) } })
     setPage('session')
   }
   const finishSession = (finished: Session, outcome: ReturnType<typeof finishOutcome>) => {
-    const recordedAt = new Date().toISOString()
-    const workout: Workout = { id: finished.id || crypto.randomUUID(), day: finished.day, dayId: finished.dayId, date: recordedAt, startedAt: finished.startedAt, routineId: finished.routineId, routineName: finished.routineName, plan: finished.plan, exercises: finished.exercises.map(e => ({ id: e.sessionItemId, name: e.name, exerciseId: e.id, plannedName: e.plannedName, plannedId: e.plannedId, equipmentSnapshot: e.equipment, sessionSlotId: e.sessionSlotId, source: e.sessionSource, ...cycleCompletionMetadata(e, !finished.skipped.includes(e.name) && exerciseComplete(finished, e), recordedAt), sets: !finished.skipped.includes(e.name) && exerciseComplete(finished, e) ? (finished.entries[e.name] || []).filter(s => s.done) : [], skipped: finished.skipped.includes(e.name), note: finished.notes?.[e.name], cardio: !finished.skipped.includes(e.name) && finished.cardio?.[e.name]?.done ? finished.cardio[e.name] : undefined })) }
+    const dates = sessionFinishDates(finished, new Date())
+    const workout: Workout = { id: finished.id || crypto.randomUUID(), day: finished.day, dayId: finished.dayId, ...dates, routineId: finished.routineId, routineName: finished.routineName, plan: finished.plan, exercises: finished.exercises.map(e => ({ id: e.sessionItemId, name: e.name, exerciseId: e.id, plannedName: e.plannedName, plannedId: e.plannedId, equipmentSnapshot: e.equipment, sessionSlotId: e.sessionSlotId, source: e.sessionSource, ...cycleCompletionMetadata(e, !finished.skipped.includes(e.name) && exerciseComplete(finished, e), dates.finishedAt), sets: !finished.skipped.includes(e.name) && exerciseComplete(finished, e) ? (finished.entries[e.name] || []).filter(s => s.done) : [], skipped: finished.skipped.includes(e.name), note: finished.notes?.[e.name], cardio: !finished.skipped.includes(e.name) && finished.cardio?.[e.name]?.done ? finished.cardio[e.name] : undefined })) }
     const cycleEvents: Omit<CycleEvent, 'id' | 'at'>[] = []
     if (outcome.dayEvent) cycleEvents.push({ type: outcome.dayEvent, day: finished.day, workoutId: workout.id })
     if (outcome.rollover) { cycleEvents.push({ type: 'rollover' }); setNotice('Cycle complete. A fresh cycle is ready for you.') } else setNotice(identity.demo ? 'Workout recorded in this demo; it resets on refresh.' : 'Workout recorded locally. Check saving status before leaving.')
-    recordCycle(cycleEvents, outcome.nextRotations)
+    recordCycle(cycleEvents, outcome.nextRotations, dates.finishedAt)
     save({ completed: outcome.nextCompleted, skippedDays: outcome.nextSkipped, workouts: [workout, ...data.workouts], session: null }); setSessionHeld(false); setSessionDirty(false); setSessionDraftNames([]); setReceiptId(workout.id!); setReceiptOutcome(outcome.receipt); setReviewWorkoutId(''); setPageState('receipt')
   }
   const finish = () => {

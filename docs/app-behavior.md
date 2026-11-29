@@ -22,7 +22,7 @@ Confirmed results are locked until edited. In-memory result and routine drafts a
 
 Free workouts do not account for a routine day even when a day has the same name. Legacy sessions lacking source IDs use their saved day name except for the ambiguous “Free workout” label, which is treated conservatively as free.
 
-New sessions retain original plan snapshots and performed order, including cycle selections, substitutions and extras. New history captures routine/day context and cycle events; old history cannot recover facts it never stored. One workout date applies to all results, defaults from finishing, and can be corrected later without changing original start or cycle-event timestamps.
+New sessions retain original plan snapshots and performed order, including cycle selections, substitutions and extras. New history captures routine/day context and cycle events; old history cannot recover facts it never stored. One calendar date applies to all results. New sessions capture their local training date at start, retaining it across midnight, delayed finishing and timezone changes. Finishing uses that date, otherwise a valid legacy start's local date, otherwise the finish's local date. History retains genuine start and finish timestamps when available; cycle events and selections use the actual finish instant. Workout surfaces display calendar dates. Historical date corrections preserve original start, finish and cycle-event timestamps without recalculating cycle progress.
 
 ### Activity and corrections
 

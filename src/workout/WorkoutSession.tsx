@@ -21,8 +21,8 @@ export type SetEntry = { weight: string; reps: string; done: boolean }
 export type CardioEntry = { duration: string; speed: string; incline: string; done: boolean }
 export type PlannedExercise = { slotId: string; name: string; exerciseId?: string; equipment: string; cycleId?: string; cycleName?: string }
 export type WorkoutExercise = { id?: string; name: string; exerciseId?: string; plannedName?: string; plannedId?: string; equipmentSnapshot?: string; correctedFrom?: { name: string; exerciseId?: string; equipment?: string }; sessionSlotId?: string; source?: Exercise['sessionSource']; cycleSelectionId?: string; cycleSelectionAt?: string; sets: SetEntry[]; skipped: boolean; note?: string; cardio?: CardioEntry }
-export type Workout = { id?: string; day: string; dayId?: string; date: string; exercises: WorkoutExercise[]; startedAt?: string; routineId?: string; routineName?: string; plan?: PlannedExercise[] }
-export type Session = { id?: string; day: string; dayId?: string; exercises: (Exercise & { cycleSelectionId?: string })[]; entries: Record<string, SetEntry[]>; skipped: string[]; warmups: string[]; notes?: Record<string, string>; cardio?: Record<string, CardioEntry>; startedAt?: string; routineId?: string; routineName?: string; plan?: PlannedExercise[] }
+export type Workout = { id?: string; day: string; dayId?: string; date: string; exercises: WorkoutExercise[]; startedAt?: string; finishedAt?: string; routineId?: string; routineName?: string; plan?: PlannedExercise[] }
+export type Session = { id?: string; day: string; dayId?: string; exercises: (Exercise & { cycleSelectionId?: string })[]; entries: Record<string, SetEntry[]>; skipped: string[]; warmups: string[]; notes?: Record<string, string>; cardio?: Record<string, CardioEntry>; startedAt?: string; trainingDate?: string; routineId?: string; routineName?: string; plan?: PlannedExercise[] }
 
 const blankCardio = (): CardioEntry => ({ duration: '', speed: '', incline: '', done: false })
 export const isCardio = (exercise: Exercise) => exercise.kind === 'cardio' || (!exercise.kind && /treadmill/i.test(exercise.name))

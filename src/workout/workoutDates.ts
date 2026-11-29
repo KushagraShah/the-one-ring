@@ -9,6 +9,22 @@ export function localDay(date: Date): string {
   return `${String(date.getFullYear()).padStart(4, '0')}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
+/** Capture the training day before a later timezone change can reinterpret the start. */
+export function sessionStartDates(now: Date): { startedAt: string; trainingDate: string } {
+  return { startedAt: now.toISOString(), trainingDate: localDay(now) }
+}
+
+/** Legacy starts use the current local calendar; malformed starts are never copied to history. */
+export function sessionFinishDates(session: { trainingDate?: string; startedAt?: string }, now: Date): { date: string; startedAt?: string; finishedAt: string } {
+  const captured = typeof session.trainingDate === 'string' ? parseWorkoutDate(session.trainingDate) : undefined
+  const started = typeof session.startedAt === 'string' ? parseWorkoutDate(session.startedAt) : undefined
+  return {
+    date: captured?.precision === 'day' ? captured.day : started?.precision === 'instant' ? started.day : localDay(now),
+    ...(started?.precision === 'instant' ? { startedAt: session.startedAt } : {}),
+    finishedAt: now.toISOString(),
+  }
+}
+
 function validCalendarDate(year: number, month: number, day: number): boolean {
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
   const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]

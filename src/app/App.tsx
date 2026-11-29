@@ -7,7 +7,9 @@ import { AvatarPicker } from './AvatarPicker'
 import { version as appVersion } from '../../package.json'
 import { HabitApp, type HabitHandle } from '../habits/HabitApp'
 import { parseHabits } from '../habits/model'
-import { WorkspaceGate, type WorkoutHandle } from '../workout/WorkoutApp'
+import { WorkspaceGate, type WorkoutHandle, type UnloadedWorkoutRestore } from '../workout/WorkoutApp'
+import { prepareUnloadedRestore } from '../workout/restore'
+import { canDepartWorkout, type WorkoutLoadState } from '../workout/loadSafety'
 import { useAppUpdate } from './useAppUpdate'
 import { supabase } from '../auth'
 import { RecipeApp, type RecipeHandle } from '../recipes/RecipeApp'
@@ -55,6 +57,19 @@ export function App({ identity, signOut }: { identity: Identity; signOut: () => 
   const habits = useRef<HabitHandle>(null)
   const recipes = useRef<RecipeHandle>(null)
   const [workoutStatus, setWorkoutStatus] = useState<RecoveryStatus>('saved')
+  const [workoutLoadState, setWorkoutLoadState] = useState<WorkoutLoadState>('loading')
+  const [unloadedRestore, setUnloadedRestore] = useState<UnloadedWorkoutRestore | null>(null)
+  const unloadedRestoreRef = useRef(unloadedRestore); unloadedRestoreRef.current = unloadedRestore
+  const restoreJob = useRef<{ run: () => Promise<void>; status: () => string; otherAppsStarted: boolean } | null>(null)
+  const restoreRunning = useRef(false)
+  const [restoreProgress, setRestoreProgress] = useState<{ status: 'saving' | 'error' | 'conflict'; message: string; canRetry: boolean } | null>(null)
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => { if (restoreJob.current) event.preventDefault() }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [])
   const [habitStatus, setHabitStatus] = useState<RecoveryStatus>('saved')
   const [recipeStatus, setRecipeStatus] = useState<RecoveryStatus>('saved')
   const [reviewingRecovery, setReviewingRecovery] = useState(false)
@@ -63,8 +78,9 @@ export function App({ identity, signOut }: { identity: Identity; signOut: () => 
   const update = useAppUpdate()
   const [updateMessage, setUpdateMessage] = useState('')
   const guardUpdate = () => {
+    if (restoreJob.current) { setUpdateMessage('Finish the pending restore before updating.'); return false }
     if (identity.demo) { setUpdateMessage('Exit demo mode before updating; demo data is temporary and would be lost.'); return false }
-    if (profileDirty || profileBusy || !workout.current || !habits.current || !recipes.current || !workout.current.canUpdate() || !habits.current.canSignOut() || !recipes.current.canLeave()) { setUpdateMessage('Finish or cancel edits, leave workout editing and wait for saves before updating, then try again.'); return false }
+    if (profileDirty || profileBusy || !canDepartWorkout(workout.current, workoutLoadState, 'update') || !habits.current || !recipes.current || !habits.current.canSignOut() || !recipes.current.canLeave()) { setUpdateMessage('Finish or cancel edits, leave workout editing and wait for saves before updating, then try again.'); return false }
     setUpdateMessage('')
     return true
   }
@@ -72,6 +88,7 @@ export function App({ identity, signOut }: { identity: Identity; signOut: () => 
   guardUpdateRef.current = guardUpdate
   const applyUpdate = () => { void update.activate(() => guardUpdateRef.current()) }
   const navigate = async (next: View) => {
+    if (restoreJob.current) return
     if (next === view) { if (next === 'workout') workout.current?.open(); if (next === 'settings') { setBackupsOpen(false); setAvatarPickerOpen(false); setCreditsOpen(false) }; return }
     if (view === 'settings' && (profileBusy || (profileDirty && !await confirmAction('Discard unsaved profile changes?', 'Discard changes')))) return
     if (view === 'settings' && profileDirty) { setProfile(savedProfile); setProfileMessage('') }
@@ -83,9 +100,10 @@ export function App({ identity, signOut }: { identity: Identity; signOut: () => 
     else apply()
   }
   const exit = async () => {
+    if (restoreJob.current) return
     if (signOutBusy) return
     if (profileBusy || (profileDirty && !await confirmAction('Discard unsaved profile changes?', 'Discard changes'))) return
-    if (!workout.current || !habits.current || !recipes.current || !workout.current.canSignOut() || !habits.current.canSignOut() || !recipes.current.canLeave()) { void showMessage('Finish your edits and wait for saves before signing out.'); return }
+    if (!canDepartWorkout(workout.current, workoutLoadState, 'signOut') || !habits.current || !recipes.current || !habits.current.canSignOut() || !recipes.current.canLeave()) { void showMessage('Finish your edits and wait for saves before signing out.'); return }
     setSignOutBusy(true)
     try { await signOut() }
     catch { void showMessage('Could not sign out. Your session may still be active. Check your connection and try signing out again.') }
@@ -99,8 +117,63 @@ export function App({ identity, signOut }: { identity: Identity; signOut: () => 
     const url = URL.createObjectURL(new Blob([JSON.stringify(file)], { type: 'application/json' }))
     const link = document.createElement('a'); link.href = url; link.download = `one-ring-full-${exportedAt.replace(/[:.]/g, '-')}.json`; link.click(); URL.revokeObjectURL(url)
   }
+  const runPendingRestore = async () => {
+    const job = restoreJob.current
+    if (!job || restoreRunning.current) return
+    restoreRunning.current = true
+    setRestoreProgress({ status: 'saving', message: 'Waiting for workout acknowledgement before restoring the other apps. Keep this page open.', canRetry: false })
+    try {
+      await job.run()
+      if (!mounted.current) return
+      restoreJob.current = null; setRestoreProgress(null)
+      void showMessage('Workout restore acknowledged. The other selected apps have started saving separately and may partially complete. Wait for their saving indicators and address any errors before leaving.')
+    } catch (reason) {
+      if (!mounted.current) return
+      const conflict = job.status() === 'conflict'
+      setRestoreProgress({ status: conflict ? 'conflict' : 'error', message: `${reason instanceof Error ? reason.message : 'Restore could not finish.'} ${job.otherAppsStarted ? 'Some apps may have changed. Inspect their data after reloading.' : 'The other apps have not been changed.'}`, canRetry: !conflict && !job.otherAppsStarted })
+    } finally { restoreRunning.current = false }
+  }
+  const restoreUnloadedWorkouts = async (file: File, format: 1 | 2) => {
+    const recovery = unloadedRestoreRef.current, h = habits.current, r = format === 2 ? recipes.current : null
+    if (restoreJob.current || !recovery?.canRestore() || !h?.snapshot() || !h.canSignOut() || (format === 2 && (!r?.snapshot() || !r.canLeave()))) { void showMessage('The selected apps must be saved before restoring.'); return }
+    const baseline = JSON.stringify([h.snapshot(), r?.snapshot()])
+    const healthyUnchanged = () => {
+      const currentH = habits.current, currentR = format === 2 ? recipes.current : null
+      return mounted.current && !!currentH && currentH.canSignOut() && (format === 1 || (!!currentR && currentR.canLeave())) && JSON.stringify([currentH.snapshot(), currentR?.snapshot()]) === baseline
+    }
+    const unchanged = () => !restoreJob.current && unloadedRestoreRef.current === recovery && recovery.canRestore() && healthyUnchanged()
+    let workoutData: ReturnType<typeof prepareUnloadedRestore>, habitData: ReturnType<typeof parseHabits>, recipeData: RecipeData | undefined
+    try {
+      if (file.size > FULL_BACKUP_FILE_LIMIT) throw new Error('Too large')
+      const value = JSON.parse(await file.text())
+      if (value.scope !== 'full' || value.format !== format) throw new Error('Wrong scope')
+      workoutData = prepareUnloadedRestore(value.workouts)
+      habitData = parseHabits(JSON.stringify(value.habits))
+      if (format === 2) recipeData = parseRecipeData(JSON.stringify(value.recipes))
+    } catch { void showMessage('Invalid full backup or backup exceeds the 600 MB file or 50 MB per-workspace limit. No app data was changed. The workout section must include its routine days.'); return }
+    if (!unchanged()) { void showMessage('Account, app data or edits changed while reading. Finish saving and try again.'); return }
+    if (!await confirmAction(format === 2 ? 'Replace workout, habit and recipe data, including active recipe phases? Workouts will save first; the other apps save separately after acknowledgement and may partially complete. Keep this page open.' : 'Replace BOTH workout and habit data? Workouts will save first; habits save separately after acknowledgement and may partially complete. Keep this page open.', format === 2 ? 'Restore full backup' : 'Restore workout and habit backup', 'Keep current data')) return
+    if (!unchanged()) { void showMessage('Account, app data or edits changed while confirming. Finish saving and try again.'); return }
+    let acknowledged = false
+    const job = {
+      otherAppsStarted: false,
+      status: recovery.status,
+      run: async () => {
+        if (!healthyUnchanged()) throw new Error('Account, app data or edits changed. Restore was stopped.')
+        if (!acknowledged) { await recovery.replace(workoutData); acknowledged = true }
+        if (!healthyUnchanged()) throw new Error('Workouts were restored, but account, app data or edits changed before the other apps could be restored.')
+        job.otherAppsStarted = true
+        habits.current!.replace(habitData)
+        if (recipeData) recipes.current!.replace(recipeData)
+      },
+    }
+    restoreJob.current = job
+    await runPendingRestore()
+  }
   const restoreFull = async (file?: File) => {
     if (!file) return
+    if (restoreJob.current) return
+    if (!workout.current && unloadedRestoreRef.current?.canRestore()) { await restoreUnloadedWorkouts(file, 1); return }
     const w = workout.current; const h = habits.current
     if (!w || !h || !h.snapshot() || !w.canSignOut() || !h.canSignOut()) { void showMessage('Both apps must be loaded and saved before restoring.'); return }
     const baseline = JSON.stringify([w.snapshot(), h.snapshot()])
@@ -132,6 +205,8 @@ export function App({ identity, signOut }: { identity: Identity; signOut: () => 
   }
   const restoreAllApps = async (file?: File) => {
     if (!file) return
+    if (restoreJob.current) return
+    if (!workout.current && unloadedRestoreRef.current?.canRestore()) { await restoreUnloadedWorkouts(file, 2); return }
     const w = workout.current; const h = habits.current; const r = recipes.current
     if (!w || !h || !r || !h.snapshot() || !r.snapshot() || !w.canSignOut() || !h.canSignOut() || !r.canLeave()) { void showMessage('All three apps must be loaded and saved before restoring a full backup.'); return }
     const baseline = JSON.stringify([w.snapshot(), h.snapshot(), r.snapshot()])
@@ -163,7 +238,7 @@ export function App({ identity, signOut }: { identity: Identity; signOut: () => 
       {view === 'settings' && backupsOpen && <div className="backup-page-heading"><button className="text-button" onClick={() => setBackupsOpen(false)}>← Settings</button><div className="page-heading"><div><h1>Backups<span className="accent">.</span></h1><p>Choose which app data to export or restore.</p></div></div></div>}
       {view === 'settings' && creditsOpen && <section className="artwork-credits" aria-labelledby="artwork-credits-heading"><button className="ring-back" onClick={() => setCreditsOpen(false)}><ArrowLeft size={18} aria-hidden="true"/> Settings</button><div className="page-heading credits-heading"><div><h1 id="artwork-credits-heading">Artwork credits<span className="accent">.</span></h1><p>Artists and sources behind this space.</p></div></div><div className="settings-card"><h3>Flying dragon</h3><p>Artwork by <a href="https://openclipart.org/detail/315379/flying-dragon-silhouette-isolated">GDJ / Openclipart</a> · <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a></p></div></section>}
       <div className={view === 'settings' && (!backupsOpen || avatarPickerOpen || creditsOpen) ? 'backup-hidden' : undefined}>
-      <RecoveryBoundary blocked={workoutStatus === 'error' || workoutStatus === 'conflict'} isBlockedNow={() => !!workout.current?.isRecoveryBlocked()} restoreDialogs={view === 'workout' && (!recoveryOpen || reviewingRecovery)}><WorkspaceGate ref={workout} identity={identity} view={view} onStatus={setWorkoutStatus}/></RecoveryBoundary>
+      <RecoveryBoundary blocked={workoutStatus === 'error' || workoutStatus === 'conflict'} isBlockedNow={() => !!workout.current?.isRecoveryBlocked()} restoreDialogs={view === 'workout' && (!recoveryOpen || reviewingRecovery)}><WorkspaceGate ref={workout} identity={identity} view={view} onStatus={setWorkoutStatus} onLoadState={setWorkoutLoadState} onUnloadedRestore={setUnloadedRestore}/></RecoveryBoundary>
       <RecoveryBoundary blocked={habitStatus === 'error' || habitStatus === 'conflict'} isBlockedNow={() => !!habits.current?.isRecoveryBlocked()} restoreDialogs={view === 'habits' && (!recoveryOpen || reviewingRecovery)}><HabitApp ref={habits} identity={identity} view={view} onStatus={setHabitStatus}/></RecoveryBoundary>
       <RecoveryBoundary blocked={recipeStatus === 'error' || recipeStatus === 'conflict'} isBlockedNow={() => !!recipes.current?.isRecoveryBlocked()} restoreDialogs={view === 'recipes' && (!recoveryOpen || reviewingRecovery)}><RecipeApp ref={recipes} identity={identity} view={view} onStatus={setRecipeStatus}/></RecoveryBoundary>
       {view === 'settings' && backupsOpen && <div className="settings-card backup-card"><h3>Workout and habit backup</h3><p>Includes workouts and habits only, not recipes. Restoring saves each app separately and may partially complete.</p><div className="settings-actions"><button className="outline-button" onClick={exportFull}><ArrowDownToLine size={16} aria-hidden="true"/> Export workout and habit backup</button><label className="outline-button file-button" role="button" tabIndex={0} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.currentTarget.querySelector('input')?.click() } }}><RotateCcw size={16} aria-hidden="true"/> Restore workout and habit backup<input type="file" accept="application/json,.json" onChange={event => { void restoreFull(event.target.files?.[0]); event.target.value = '' }}/></label></div></div>}
@@ -179,7 +254,14 @@ export function App({ identity, signOut }: { identity: Identity; signOut: () => 
       { name: 'Recipes', status: recipeStatus, retry: () => recipes.current?.retry(), exportData: () => recipes.current?.exportData() },
     ]} exportDrafts={recipes.current?.hasDrafts() ? () => recipes.current?.exportDrafts() : undefined}/>
     {signOutBusy && <SignOutPending/>}
+    {restoreProgress && <RestorePending progress={restoreProgress} retry={() => void runPendingRestore()}/>}
   </div></DraftContext.Provider>
+}
+
+function RestorePending({ progress, retry }: { progress: { status: 'saving' | 'error' | 'conflict'; message: string; canRetry: boolean }; retry: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => { dialog.current?.showModal() }, [])
+  return <dialog ref={dialog} className="app-dialog app-message-dialog" aria-labelledby="restore-pending-title" onCancel={event => event.preventDefault()}><h2 id="restore-pending-title">{progress.status === 'saving' ? 'Restoring backup…' : 'Restore needs attention'}</h2><p role="status">{progress.message}</p>{progress.canRetry && <button className="primary" onClick={retry}>Retry restore</button>}{progress.status !== 'saving' && <button className="outline-button" onClick={() => window.location.reload()}>Reload cloud data</button>}</dialog>
 }
 
 function SignOutPending() {

@@ -10,6 +10,7 @@ import { parseBackup, type Backup, type CycleEvent } from './backup'
 import { prepareRestore } from './restore'
 import { memoryStorage, OnlineWorkoutStore, type SaveStatus } from './online'
 import { WorkoutFormatError } from './workspace'
+import type { WorkoutLoadState } from './loadSafety'
 import { planExercises, type Rotation } from './rotations'
 import { RoutineBuilder, type RoutineDay } from './RoutineBuilder'
 import { mapCycleDays } from './routineDraft'
@@ -43,30 +44,45 @@ function load(storage: Storage, storageKey: string): Data { try { const data = J
 type Identity = { id: string; email: string; demo: boolean }
 type View = 'home' | 'workout' | 'habits' | 'recipes' | 'settings'
 export type WorkoutHandle = { leave: (done: () => void) => void; open: () => void; canSignOut: () => boolean; canUpdate: () => boolean; isRecoveryBlocked: () => boolean; snapshot: () => Backup; exportData: () => void; validateBackup: (value: unknown) => Backup; replace: (value: Backup) => void; retry: () => void }
-export const WorkspaceGate = forwardRef<WorkoutHandle, { identity: Identity; view: View; onStatus: (status: SaveStatus) => void }>(function WorkspaceGate({ identity, view, onStatus }, ref) {
+export type UnloadedWorkoutRestore = { canRestore: () => boolean; status: () => SaveStatus; replace: (backup: Backup) => Promise<void> }
+export const WorkspaceGate = forwardRef<WorkoutHandle, { identity: Identity; view: View; onStatus: (status: SaveStatus) => void; onLoadState: (state: WorkoutLoadState) => void; onUnloadedRestore: (restore: UnloadedWorkoutRestore | null) => void }>(function WorkspaceGate({ identity, view, onStatus, onLoadState, onUnloadedRestore }, ref) {
   const [state, setState] = useState<{ storage: Storage; online: OnlineWorkoutStore | null; backup: Backup | null } | null>(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let active = true
+    onLoadState('loading')
+    onUnloadedRestore(null)
     const storage = memoryStorage()
-    if (identity.demo) { seedDemoWorkouts(storage, sampleDays); setState({ storage, online: null, backup: null }); return () => { active = false } }
-    if (!supabase) { setError('Check your connection and online workout configuration. No local workout data was loaded.'); return () => { active = false } }
+    if (identity.demo) { seedDemoWorkouts(storage, sampleDays); onLoadState('ready'); setState({ storage, online: null, backup: null }); return () => { active = false } }
+    if (!supabase) { setError('Check your connection and online workout configuration. No local workout data was loaded.'); onLoadState('failed'); return () => { active = false } }
     const online = new OnlineWorkoutStore(supabase, identity.id)
     setError('')
     online.load().then(backup => {
       if (!active) return
       // The cloud decoder already produced a detached, validated backup. Hydrate state
       // directly instead of stringifying and parsing the entire history through Storage.
+      onLoadState('ready')
       setState({ storage, online, backup })
     }).catch(reason => { if (active) {
       setError(reason instanceof WorkoutFormatError
         ? reason.message
         : 'Check your connection and that the online workout database migration has been applied. No local workout data was loaded.')
+      onLoadState('failed')
+      if (online.canReplaceUnloaded()) onUnloadedRestore({
+        canRestore: () => active && online.canReplaceUnloaded(),
+        status: () => online.getStatus(),
+        replace: async backup => {
+          if (!active) throw new Error('The account or load attempt changed. Restore was stopped.')
+          const replacement = await online.replaceUnloaded(backup)
+          if (!active) throw new Error('The account or load attempt changed. Other apps were not restored.')
+          onUnloadedRestore(null); onLoadState('ready'); setError(''); setState({ storage, online, backup: replacement })
+        },
+      })
     } })
     return () => { active = false }
-  }, [identity.id, identity.demo, attempt])
-  if (error) return <div hidden={view !== 'workout' && view !== 'settings'} className="auth-card"><h1>Could not load workouts</h1><p role="alert">{error}</p><button className="primary" onClick={() => setAttempt(value => value + 1)}>Retry</button></div>
+  }, [identity.id, identity.demo, attempt, onLoadState, onUnloadedRestore])
+  if (error) return <div hidden={view !== 'workout' && view !== 'settings'} className="auth-card"><h1>Could not load workouts</h1><p role="alert">{error}</p><button className="primary" onClick={() => { onUnloadedRestore(null); onLoadState('loading'); setAttempt(value => value + 1) }}>Retry</button></div>
   if (!state) return <p hidden={view !== 'workout' && view !== 'settings'}>Loading workouts…</p>
   return <WorkoutApp ref={ref} identity={identity} view={view} onStatus={onStatus} storage={state.storage} online={state.online} initialBackup={state.backup}/>
 })

@@ -517,6 +517,80 @@ test('habit and workout load failures remain independent of navigation', async (
   await expect(page.getByRole('heading', { name: 'Workout.' })).toBeVisible()
 })
 
+for (const failure of ['older format', 'network'] as const) test(`initial workout load ${failure} failure permits sign-out without writes`, async ({ page }) => {
+  const documents = workspaceDocuments(demoWorkoutBackup(sampleDays)).map(item => ({ kind: item.kind, id: item.id, body: item.body! }))
+  documents.find(item => item.kind === 'settings')!.body.historyFormat = 3
+  await fakeBackend(page, undefined, { documents, revision: 7 })
+  if (failure === 'network') await page.route(/\/rest\/v1\/rpc\/tor_online_workout_read$/, route => route.abort('failed'))
+  if (failure === 'older format') await page.route(/\/rest\/v1\/rpc\/tor_online_recipe_read$/, route => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ revision: 1, data: { version: 3, recipes: [], shopping: { items: [] }, cooking: null, meta: {}, sides: [], plan: [] } }) }))
+  let logoutAttempts = 0, workoutWrites = 0
+  page.on('request', request => { if (request.method() === 'POST' && request.url().endsWith('/tor_online_workout_write')) workoutWrites++ })
+  await page.route('https://mock.invalid/auth/v1/logout**', async route => {
+    if (route.request().method() !== 'OPTIONS') logoutAttempts++
+    await route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } })
+  })
+  await page.goto('/')
+  await openApp(page, 'Workouts')
+  await expect(page.getByRole('heading', { name: 'Could not load workouts' })).toBeVisible()
+  await openApp(page, 'Habits')
+  await expect(page.getByRole('button', { name: 'Create your first habit' })).toBeVisible()
+  if (failure === 'older format') {
+    await openApp(page, 'Recipes')
+    await page.getByRole('button', { name: /Shopping/ }).click()
+    await page.getByLabel('Add an item').fill('Keep this unsaved recipe draft')
+    await page.getByRole('button', { name: 'Settings', exact: true }).last().click()
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+    await expect(page.getByRole('dialog', { name: 'Notice' })).toContainText('Finish your edits and wait for saves')
+    expect(logoutAttempts).toBe(0)
+    await page.getByRole('dialog', { name: 'Notice' }).getByRole('button', { name: 'OK' }).click()
+    await openApp(page, 'Recipes')
+    await expect(page.getByLabel('Add an item')).toHaveValue('Keep this unsaved recipe draft')
+    await page.getByLabel('Add an item').fill('')
+  }
+  await page.getByRole('button', { name: 'Settings', exact: true }).last().click()
+  await page.getByRole('button', { name: /Backups/ }).click()
+  await page.getByLabel('Restore full backup', { exact: true }).setInputFiles({ name: 'ignored.json', mimeType: 'application/json', buffer: Buffer.from('{}') })
+  await expect(page.getByRole('dialog', { name: 'Notice' })).toContainText(failure === 'older format' ? 'Invalid full backup' : 'All three apps must be loaded and saved')
+  await page.getByRole('dialog', { name: 'Notice' }).getByRole('button', { name: 'OK' }).click()
+  await page.getByRole('button', { name: '← Settings' }).click()
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Welcome back.' })).toBeVisible()
+  expect(logoutAttempts).toBe(1)
+  expect(workoutWrites).toBe(0)
+})
+
+test('initial workout load retry blocks sign-out while loading and retains later conflict guards', async ({ page }) => {
+  const backend = await fakeBackend(page)
+  let fail = true, release!: () => void
+  const pendingRead = new Promise<void>(resolve => { release = resolve })
+  await page.route(/\/rest\/v1\/rpc\/tor_online_workout_read$/, async route => {
+    if (fail) { await route.abort('failed'); return }
+    await pendingRead
+    await route.fallback()
+  })
+  await page.goto('/')
+  await openApp(page, 'Workouts')
+  await expect(page.getByRole('heading', { name: 'Could not load workouts' })).toBeVisible()
+  fail = false
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
+  await page.getByRole('button', { name: 'Settings', exact: true }).last().click()
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Notice' })).toContainText('Finish your edits and wait for saves')
+  await page.getByRole('dialog', { name: 'Notice' }).getByRole('button', { name: 'OK' }).click()
+  release()
+  await expect.poll(() => backend.records().length).toBeGreaterThan(0)
+  await openApp(page, 'Workouts')
+  backend.conflict()
+  await page.getByRole('button', { name: 'Skip this day in the cycle' }).click()
+  await page.getByRole('button', { name: 'Skip day', exact: true }).click()
+  const recovery = page.getByRole('dialog', { name: 'Save recovery' })
+  await expect(recovery.getByText('Workout data changed elsewhere')).toBeVisible()
+  await recovery.getByRole('button', { name: 'Review other app drafts' }).click()
+  await page.getByRole('button', { name: 'Settings', exact: true }).last().click()
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Notice' })).toContainText('Finish your edits and wait for saves')
+})
+
 test('switching mini-apps protects a workout routine draft', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Explore the demo' }).click()

@@ -15,3 +15,12 @@ export function prepareRestore(parsed: Backup, currentDays: NonNullable<Backup['
   workspaceDocuments(backup)
   return backup
 }
+
+/** An unmounted workspace must obtain all routine state from the selected backup. */
+export function prepareUnloadedRestore(value: unknown): Backup {
+  const parsed = parseBackup(JSON.stringify(value))
+  const source = parsed.days || parsed.routines?.routines.find(routine => routine.id === parsed.routines?.active)?.days
+  if (!source?.length) throw new Error('Backup must include routine days.')
+  const days = source.map(day => ({ ...day, id: day.id || crypto.randomUUID(), exercises: day.exercises.map(exercise => ({ ...exercise, routineSlotId: exercise.routineSlotId || crypto.randomUUID() })) }))
+  return prepareRestore({ ...parsed, days }, days)
+}

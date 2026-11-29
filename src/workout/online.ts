@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { serializeWorkspace, workspaceFromOwnedRecords, workspaceFromRecords } from './workspace'
+import { serializeWorkspace, workspaceFromOwnedRecords, workspaceFromRecords, WorkoutFormatError } from './workspace'
 import type { Document, StoredDocument } from './documents'
 import type { Backup } from './backup'
 
@@ -65,12 +65,19 @@ export class OnlineWorkoutStore {
   private pending: Request | null = null
   private busy = false
   private status: SaveStatus = 'saved'
+  private loaded = false
+  private recoverable = false
+  private replacement: { source: string; backup: Backup } | null = null
   onStatus: (status: SaveStatus) => void = () => {}
   getStatus() { return this.status }
+  canReplaceUnloaded() { return this.recoverable && !this.replacement && !this.busy }
 
   constructor(private client: SupabaseClient, private owner: string) {}
 
   async load(): Promise<Backup | null> {
+    if (this.pending || this.busy || this.replacement) throw new Error('A save is pending.')
+    this.loaded = false
+    this.recoverable = false
     const rpc = this.client.rpc
     const original = ownedRpcClients.get(this.client), rest = rpcRestClient(this.client)
     const owned = original !== undefined && original.rpc === rpc && original.rest === rest && original.restRpc === rest?.rpc
@@ -80,6 +87,7 @@ export class OnlineWorkoutStore {
     this.revision = data.revision
     if (data.revision === 0) {
       if (data.documents.length) throw new Error('Invalid empty workspace.')
+      this.loaded = true
       return null
     }
     const records: Record<string, StoredDocument> = {}
@@ -90,20 +98,47 @@ export class OnlineWorkoutStore {
       records[key] = { ...document, deleted: false, revision: data.revision, generation: 0, dirty: false }
     }
     if (owned) normalizeOwnedJson(records)
-    const backup = owned ? workspaceFromOwnedRecords(records) : workspaceFromRecords(records)
+    let backup: Backup
+    try { backup = owned ? workspaceFromOwnedRecords(records) : workspaceFromRecords(records) }
+    catch (reason) { this.recoverable = reason instanceof WorkoutFormatError && reason.reason === 'older'; throw reason }
     this.saved = serializeWorkspace(backup)
     this.desired = this.saved
+    this.loaded = true
+    return backup
+  }
+
+  /** Retry the exact revision-checked request until its acknowledgement is validated. */
+  async replaceUnloaded(snapshot: Backup): Promise<Backup> {
+    if (!this.recoverable || this.busy || this.status === 'conflict') throw new Error('Workout replacement is blocked. Reload cloud data before trying again.')
+    const source = serializeWorkspace(snapshot)
+    if (this.replacement && source !== this.replacement.source) throw new Error('Retry the pending backup first.')
+    if (!this.replacement) {
+      const documents: Document[] = JSON.parse(source)
+      const records = Object.fromEntries(documents.map(document => [`${document.kind}/${document.id}`, { ...document, revision: this.revision, generation: 0, dirty: false }]))
+      const backup = workspaceFromRecords(records)
+      this.replacement = { source, backup }
+      // Capture the same canonical order that will hydrate after acknowledgement.
+      this.desired = serializeWorkspace(backup)
+    }
+    await this.flush()
+    const status = this.getStatus()
+    if (status !== 'saved') throw new Error(status === 'conflict' ? 'Workout data changed online. Reload cloud data before restoring again.' : 'Workout acknowledgement was not received. Retry the same restore; the workout write may already have completed.')
+    const backup = this.replacement.backup
+    this.replacement = null
+    this.loaded = true
+    this.recoverable = false
     return backup
   }
 
   update(snapshot: Backup) {
+    if (!this.loaded || this.replacement) throw new Error('Workout workspace has not loaded.')
     this.desired = serializeWorkspace(snapshot)
     if (this.status === 'conflict' || this.status === 'error') return
     void this.flush()
   }
 
   retry() {
-    if (this.status === 'conflict') return
+    if (!this.loaded || this.replacement || this.status === 'conflict') return
     void this.flush()
   }
 

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { OnlineWorkoutStore, memoryStorage, seedStorage, workoutFetch } from '../src/workout/online'
 import type { Backup } from '../src/workout/backup'
+import { workspaceDocuments } from '../src/workout/workspace'
+import { prepareUnloadedRestore } from '../src/workout/restore'
 
 const exercise = { id: '10000000-0000-4000-8000-000000000001', name: 'Press', equipment: 'Machine', sets: '' }
 const days = [{ name: 'Push', subtitle: '', exercises: [exercise] }]
@@ -191,4 +193,81 @@ test('workout fetch forwards Request inputs and preserves an already aborted sig
   controller.abort(reason)
   await assert.rejects(workoutFetch(input, { method: 'POST', body: '{"override":"é 😀"}', signal: controller.signal }), error => error === reason)
   assert.equal(await input.text(), '{"original":true}', 'fetch options do not consume or replace the input Request body')
+})
+
+test('oldest-first recovery history retries the exact canonical request and hydrates without another write', async () => {
+  const replacement = prepareUnloadedRestore({ ...backup, version: 3 })
+  replacement.data.workouts = [
+    { id: '20000000-0000-4000-8000-000000000001', day: 'Push', date: '2026-01-01', exercises: [] },
+    { id: '20000000-0000-4000-8000-000000000002', day: 'Push', date: '2026-02-01', exercises: [] },
+  ]
+  const documents = workspaceDocuments(replacement)
+  documents[0].body!.historyFormat = 3
+  const requests: Record<string, any>[] = []
+  let lost = true
+  const client = { rpc: async (name: string, args: Record<string, any>) => {
+    if (name.endsWith('_read')) return { data: { revision: 7, documents }, error: null }
+    requests.push(structuredClone(args))
+    return lost ? { error: new Error('committed but response lost') } : { data: { status: 'ok', revision: 8 }, error: null }
+  } } as unknown as SupabaseClient
+  const store = new OnlineWorkoutStore(client, 'owner')
+  await assert.rejects(store.load(), /older format/)
+  assert.equal(store.canReplaceUnloaded(), true)
+  assert.throws(() => store.update(replacement), /not loaded/)
+  await assert.rejects(store.replaceUnloaded(replacement), /acknowledgement/)
+  assert.equal(store.canReplaceUnloaded(), false)
+  assert.equal(requests[0].p_revision, 7)
+  assert.equal(requests[0].p_owner, 'owner')
+  lost = false
+  const hydrated = await store.replaceUnloaded(replacement)
+  assert.deepEqual(requests[1], requests[0])
+  assert.deepEqual(hydrated.data.workouts.map(workout => workout.date), ['2026-02-01', '2026-01-01'])
+  assert.deepEqual(replacement.data.workouts.map(workout => workout.date), ['2026-01-01', '2026-02-01'], 'capturing the request does not mutate its source')
+  assert.deepEqual(requests[0].p_documents, workspaceDocuments(hydrated), 'the acknowledged request is the hydrated workspace')
+  store.update(hydrated); await wait()
+  assert.equal(requests.length, 2, 'ACK state matches the hydrated snapshot')
+  assert.equal(store.getStatus(), 'saved')
+})
+
+test('every settings marker is checked before making an unloaded workspace replaceable', async () => {
+  for (const markers of [[3, 5], [undefined, 'bad'], [5, 3], ['bad', undefined], [0], [4]]) {
+    const documents = workspaceDocuments(prepareUnloadedRestore({ ...backup, version: 3 }))
+    const setting = documents[0]
+    const settings = markers.map((marker, index) => ({ ...setting, id: index ? `10000000-0000-4000-8000-00000000000${index}` : setting.id, body: { ...setting.body, historyFormat: marker } }))
+    const writes: unknown[] = []
+    const client = { rpc: async (name: string, args: unknown) => {
+      if (name.endsWith('_read')) return { data: { revision: 7, documents: [...settings, ...documents.slice(1)].map(document => document.kind === 'routine' ? { ...document, body: { ...document.body, days: 'invalid' } } : document) } }
+      writes.push(args); return { data: { status: 'ok', revision: 8 } }
+    } } as unknown as SupabaseClient
+    const store = new OnlineWorkoutStore(client, 'owner')
+    await assert.rejects(store.load())
+    assert.equal(store.canReplaceUnloaded(), false)
+    await assert.rejects(store.replaceUnloaded(prepareUnloadedRestore({ ...backup, version: 3 })))
+    assert.equal(writes.length, 0)
+  }
+})
+
+test('missing older marker is explicitly replaceable, but a conflict stops retries', async () => {
+  const replacement = prepareUnloadedRestore({ ...backup, version: 3 })
+  const documents = workspaceDocuments(replacement); delete documents[0].body!.historyFormat
+  let writes = 0
+  const client = { rpc: async (name: string) => {
+    if (name.endsWith('_read')) return { data: { revision: 7, documents } }
+    writes++; return { data: { status: 'conflict' } }
+  } } as unknown as SupabaseClient
+  const store = new OnlineWorkoutStore(client, 'owner')
+  await assert.rejects(store.load())
+  assert.equal(store.canReplaceUnloaded(), true)
+  await assert.rejects(store.replaceUnloaded(replacement), /changed online/)
+  await assert.rejects(store.replaceUnloaded(replacement), /blocked/)
+  store.retry(); await wait()
+  assert.equal(writes, 1)
+})
+
+test('unloaded preparation requires backup routine days and never borrows default state', () => {
+  assert.throws(() => prepareUnloadedRestore({ version: 3, data: backup.data, warmupItems: [] }), /routine days/)
+  const prepared = prepareUnloadedRestore({ ...backup, version: 3 })
+  assert(prepared.days![0].id)
+  assert(prepared.days![0].exercises[0].routineSlotId)
+  assert.deepEqual(prepared.days, prepared.routines!.routines[0].days)
 })

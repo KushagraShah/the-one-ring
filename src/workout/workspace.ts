@@ -7,7 +7,7 @@ const legacyRoutineId = '00000000-0000-4000-8000-000000000003'
 export const WORKOUT_HISTORY_FORMAT = 4
 /** The workspace gate can distinguish a format mismatch from a connection error. */
 export class WorkoutFormatError extends Error {
-  constructor(message: string) { super(message); this.name = 'WorkoutFormatError' }
+  constructor(public readonly reason: 'older' | 'future', message: string) { super(message); this.name = 'WorkoutFormatError' }
 }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const doc = (kind: Document['kind'], id: string, body: Record<string, unknown>, detach: boolean): Document => {
@@ -40,15 +40,20 @@ export function serializeWorkspace(snapshot: Backup): string {
 
 function decodeWorkspace(records: Record<string, StoredDocument>, decode: (value: unknown) => Backup): Backup {
   const visible = Object.values(records).filter(record => !record.deleted)
+  let older = false, future = false, invalid = false
   for (const record of visible.filter(item => item.kind === 'settings')) {
     const marker = record.body?.historyFormat
-    if (marker === undefined) throw new WorkoutFormatError('Incompatible cloud workout format: this workspace uses an older format. No data was changed. Use the previous app to export a backup; conversion and import require a separate task.')
+    if (marker === undefined) { older = true; continue }
     const format = typeof marker === 'number' ? marker : typeof marker === 'string' && /^[0-9]{1,4}$/.test(marker) ? Number(marker) : NaN
-    if (!Number.isSafeInteger(format) || format < 1) throw new Error('Cloud workout format is invalid.')
-    if (format > WORKOUT_HISTORY_FORMAT) throw new WorkoutFormatError('App update required to read this workout workspace. No data was changed; update the app and try again.')
-    if (format < WORKOUT_HISTORY_FORMAT) throw new WorkoutFormatError('Incompatible cloud workout format: this workspace uses an older format. No data was changed. Use the previous app to export a backup; conversion and import require a separate task.')
+    if (!Number.isSafeInteger(format) || format < 1) invalid = true
+    else if (format > WORKOUT_HISTORY_FORMAT) future = true
+    else if (format < WORKOUT_HISTORY_FORMAT) older = true
   }
   const settings = visible.find(record => record.kind === 'settings' && record.id === settingsId)?.body
+  // Inspect every marker before allowing an explicit replacement of an older workspace.
+  if (invalid) throw new Error('Cloud workout format is invalid.')
+  if (future) throw new WorkoutFormatError('future', 'App update required to read this workout workspace. No data was changed; update the app and try again.')
+  if (older && settings) throw new WorkoutFormatError('older', 'Incompatible cloud workout format: this workspace uses an older format. No data was changed. Restore a compatible backup from Settings → Backups, or use the previous app to export and convert your data first.')
   if (!settings || typeof settings.active !== 'string' || !Array.isArray(settings.warmupItems)) throw new Error('Cloud workspace has no valid settings record.')
   const routines = visible.filter(record => record.kind === 'routine').map(record => record.body)
   const active = routines.find(routine => routine?.id === settings.active)

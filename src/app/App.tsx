@@ -2,7 +2,8 @@ import { confirmAction, showMessage } from '../AppDialog'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDownToLine, ArrowLeft, BookOpen, ChevronRight, Dumbbell, Home, ListChecks, MoreHorizontal, RotateCcw, Settings2 } from 'lucide-react'
 import { Home as HomeScreen } from './Home'
-import { AvatarImage, avatars } from './avatars'
+import { AvatarImage, avatars, DEFAULT_AVATAR } from './avatars'
+import { InfoTip } from '../InfoTip'
 import { AvatarPicker } from './AvatarPicker'
 import { version as appVersion } from '../../package.json'
 import { HabitApp, type HabitHandle } from '../habits/HabitApp'
@@ -33,7 +34,6 @@ export function App({ identity, signOut }: { identity: Identity; signOut: () => 
   const [avatarPickerOpen, setAvatarPickerOpen] = useState(false)
   const [creditsOpen, setCreditsOpen] = useState(false)
   const profileDirty = profile.username !== savedProfile.username || profile.avatar !== savedProfile.avatar
-  const previewAvatar = avatars.find(item => item.id === profile.avatar)
   const displayName = savedProfile.username.trim() || identity.email
   useEffect(() => { const warn = (event: BeforeUnloadEvent) => { if (profileDirty || profileBusy) event.preventDefault() }; window.addEventListener('beforeunload', warn); return () => window.removeEventListener('beforeunload', warn) }, [profileDirty, profileBusy])
   const saveProfile = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -108,14 +108,6 @@ export function App({ identity, signOut }: { identity: Identity; signOut: () => 
     try { await signOut() }
     catch { void showMessage('Could not sign out. Your session may still be active. Check your connection and try signing out again.') }
     finally { setSignOutBusy(false) }
-  }
-  const exportFull = () => {
-    const w = workout.current; const h = habits.current; const data = h?.snapshot()
-    if (!w || !h || !data || !w.canSignOut() || !h.canSignOut()) { void showMessage('Both apps must be loaded and saved before exporting a full backup.'); return }
-    const exportedAt = new Date().toISOString()
-    const file = { scope: 'full', format: 1, exportedAt, workouts: w.snapshot(), habits: data }
-    const url = URL.createObjectURL(new Blob([JSON.stringify(file)], { type: 'application/json' }))
-    const link = document.createElement('a'); link.href = url; link.download = `one-ring-full-${exportedAt.replace(/[:.]/g, '-')}.json`; link.click(); URL.revokeObjectURL(url)
   }
   const runPendingRestore = async () => {
     const job = restoreJob.current
@@ -204,15 +196,27 @@ export function App({ identity, signOut }: { identity: Identity; signOut: () => 
     const link = document.createElement('a'); link.href = url; link.download = `one-ring-full-${exportedAt.replace(/[:.]/g, '-')}.json`; link.click(); URL.revokeObjectURL(url)
   }
   const restoreAllApps = async (file?: File) => {
-    if (!file) return
-    if (restoreJob.current) return
+    if (!file || restoreJob.current) return
+    const initialW = workout.current, initialH = habits.current, initialR = recipes.current, initialRecovery = unloadedRestoreRef.current
+    if ((!initialW && !initialRecovery?.canRestore()) || (initialW && !initialW.canSignOut()) || !initialH?.snapshot() || !initialH.canSignOut()) { void showMessage('All three apps must be loaded and saved before restoring a full backup.'); return }
+    const initialData = JSON.stringify([initialW?.snapshot(), initialH.snapshot()])
+    const initialRecipeData = JSON.stringify(initialR?.snapshot())
+    let format: 1 | 2
+    try {
+      if (file.size > FULL_BACKUP_FILE_LIMIT) throw new Error('Too large')
+      const value = JSON.parse(await file.text())
+      if (value.scope !== 'full' || (value.format !== 1 && value.format !== 2)) throw new Error('Wrong scope')
+      format = value.format
+    } catch { void showMessage('Invalid full backup or backup exceeds the 600 MB file limit. No app data was changed.'); return }
+    if (!mounted.current || restoreJob.current || workout.current !== initialW || habits.current !== initialH || (format === 2 && recipes.current !== initialR) || (!initialW && unloadedRestoreRef.current !== initialRecovery) || (initialW && !initialW.canSignOut()) || !initialH.canSignOut() || (format === 2 && !initialR?.canLeave()) || JSON.stringify([initialW?.snapshot(), initialH.snapshot()]) !== initialData || (format === 2 && JSON.stringify(initialR?.snapshot()) !== initialRecipeData)) { void showMessage('App data or edits changed while reading. Finish saving and try again.'); return }
+    if (format === 1) { await restoreFull(file); return }
     if (!workout.current && unloadedRestoreRef.current?.canRestore()) { await restoreUnloadedWorkouts(file, 2); return }
     const w = workout.current; const h = habits.current; const r = recipes.current
     if (!w || !h || !r || !h.snapshot() || !r.snapshot() || !w.canSignOut() || !h.canSignOut() || !r.canLeave()) { void showMessage('All three apps must be loaded and saved before restoring a full backup.'); return }
-    const baseline = JSON.stringify([w.snapshot(), h.snapshot(), r.snapshot()])
+    const restoreBaseline = JSON.stringify([w.snapshot(), h.snapshot(), r.snapshot()])
     const unchanged = () => {
       const currentW = workout.current; const currentH = habits.current; const currentR = recipes.current
-      return !!currentW && !!currentH && !!currentR && !!currentH.snapshot() && !!currentR.snapshot() && currentW.canSignOut() && currentH.canSignOut() && currentR.canLeave() && JSON.stringify([currentW.snapshot(), currentH.snapshot(), currentR.snapshot()]) === baseline
+      return !!currentW && !!currentH && !!currentR && !!currentH.snapshot() && !!currentR.snapshot() && currentW.canSignOut() && currentH.canSignOut() && currentR.canLeave() && JSON.stringify([currentW.snapshot(), currentH.snapshot(), currentR.snapshot()]) === restoreBaseline
     }
     let workoutData: ReturnType<WorkoutHandle['validateBackup']>; let habitData: ReturnType<typeof parseHabits>; let recipeData: RecipeData
     try {
@@ -233,16 +237,15 @@ export function App({ identity, signOut }: { identity: Identity; signOut: () => 
     <div className="content">
       {(update.status === 'available' || update.status === 'activated' || update.status === 'activating') && <div className="app-update" role="status"><div><strong>{update.status === 'activating' ? 'Updating app…' : update.status === 'activated' ? 'Update ready to open' : 'An update is available'}</strong><p>{update.status === 'activating' ? 'Waiting for the update to activate…' : 'Update when your edits are saved.'}</p>{(updateMessage || update.message) && <p>{updateMessage || update.message}</p>}</div><button className="outline-button" disabled={update.status === 'activating'} onClick={applyUpdate}>{update.status === 'activating' ? 'Updating…' : 'Update app'}</button></div>}
       {view === 'home' && <HomeScreen open={next => void navigate(next)}/>}
-      {view === 'settings' && <div hidden={backupsOpen || avatarPickerOpen || creditsOpen}><div className="page-heading"><div><h1>Settings<span className="accent">.</span></h1></div></div><div className="settings-card"><div className="settings-row"><span className="avatar" aria-hidden="true"><AvatarImage id={profile.avatar}/></span><div><strong>{displayName}</strong><small>{identity.demo ? 'Temporary demo' : identity.email}</small></div></div><div className="detail-divider"/><form noValidate className="profile-form" onSubmit={saveProfile}><label>Username<input required maxLength={40} autoComplete="nickname" value={profile.username} onChange={event => setProfile({ ...profile, username: event.target.value })}/></label><div className="profile-avatar-choice"><div><strong>Avatar</strong><small>{previewAvatar?.label || 'Current avatar'}</small></div><button className="outline-button" type="button" onClick={() => setAvatarPickerOpen(true)}>Choose avatar</button></div><button className="outline-button" type="submit" disabled={profileBusy || !profileDirty}>{profileBusy ? 'Saving…' : 'Save profile'}</button>{profileMessage && <p role="status">{profileMessage}</p>}</form><div className="demo-warning"><p>{identity.demo ? 'Demo data is temporary and resets on refresh.' : 'Your account data is saved to Supabase. An internet connection is required.'}</p></div><button className="outline-button signout" onClick={exit}>{identity.demo ? 'Exit demo' : 'Sign out'}</button></div><button className="settings-backups-link" onClick={() => setBackupsOpen(true)}><span><strong>Backups</strong><small>Export or restore app data</small></span><ChevronRight size={20} aria-hidden="true"/></button><button className="settings-backups-link" onClick={() => setCreditsOpen(true)}><span><strong>Artwork credits</strong><small>Artists and sources</small></span><ChevronRight size={20} aria-hidden="true"/></button></div>}
+      {view === 'settings' && <div hidden={backupsOpen || avatarPickerOpen || creditsOpen}><div className="page-heading"><div><h1>Settings<span className="accent">.</span></h1></div></div><div className="settings-card"><div className="settings-row"><button type="button" className="avatar profile-avatar-button" aria-label={`Change avatar (current: ${(avatars.find(item => item.id === profile.avatar) || avatars.find(item => item.id === DEFAULT_AVATAR)!).label})`} onClick={() => setAvatarPickerOpen(true)}><AvatarImage id={profile.avatar}/></button><span>{identity.demo ? 'Temporary demo' : identity.email}</span></div><div className="detail-divider"/><form noValidate className="profile-form" onSubmit={saveProfile}><label>Username<input required maxLength={40} autoComplete="nickname" value={profile.username} onChange={event => setProfile({ ...profile, username: event.target.value })}/></label><button className="outline-button" type="submit" disabled={profileBusy || !profileDirty}>{profileBusy ? 'Saving…' : 'Save changes'}</button>{profileMessage && <p role="status">{profileMessage}</p>}</form>{identity.demo && <div className="demo-warning"><p>Demo data is temporary and resets on refresh.</p></div>}<button className="outline-button signout" onClick={exit}>{identity.demo ? 'Exit demo' : 'Sign out'}</button></div><button className="settings-backups-link" onClick={() => setBackupsOpen(true)}><span><strong>Backups</strong><small>Export or restore app data</small></span><ChevronRight size={20} aria-hidden="true"/></button><button className="settings-backups-link" onClick={() => setCreditsOpen(true)}><span><strong>Artwork credits</strong><small>Artists and sources</small></span><ChevronRight size={20} aria-hidden="true"/></button></div>}
       {view === 'settings' && avatarPickerOpen && <AvatarPicker value={profile.avatar} choose={id => setProfile({ ...profile, avatar: id })} back={() => setAvatarPickerOpen(false)}/>}
-      {view === 'settings' && backupsOpen && <div className="backup-page-heading"><button className="text-button" onClick={() => setBackupsOpen(false)}>← Settings</button><div className="page-heading"><div><h1>Backups<span className="accent">.</span></h1><p>Choose which app data to export or restore.</p></div></div></div>}
+      {view === 'settings' && backupsOpen && <div className="backup-page-heading"><button className="text-button" onClick={() => setBackupsOpen(false)}>← Settings</button><div className="page-heading"><div><h1>Backups<span className="accent">.</span></h1></div></div></div>}
       {view === 'settings' && creditsOpen && <section className="artwork-credits" aria-labelledby="artwork-credits-heading"><button className="ring-back" onClick={() => setCreditsOpen(false)}><ArrowLeft size={18} aria-hidden="true"/> Settings</button><div className="page-heading credits-heading"><div><h1 id="artwork-credits-heading">Artwork credits<span className="accent">.</span></h1><p>Artists and sources behind this space.</p></div></div><div className="settings-card"><h3>Flying dragon</h3><p>Artwork by <a href="https://openclipart.org/detail/315379/flying-dragon-silhouette-isolated">GDJ / Openclipart</a> · <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a></p></div></section>}
       <div className={view === 'settings' && (!backupsOpen || avatarPickerOpen || creditsOpen) ? 'backup-hidden' : undefined}>
       <RecoveryBoundary blocked={workoutStatus === 'error' || workoutStatus === 'conflict'} isBlockedNow={() => !!workout.current?.isRecoveryBlocked()} restoreDialogs={view === 'workout' && (!recoveryOpen || reviewingRecovery)}><WorkspaceGate ref={workout} identity={identity} view={view} onStatus={setWorkoutStatus} onLoadState={setWorkoutLoadState} onUnloadedRestore={setUnloadedRestore}/></RecoveryBoundary>
       <RecoveryBoundary blocked={habitStatus === 'error' || habitStatus === 'conflict'} isBlockedNow={() => !!habits.current?.isRecoveryBlocked()} restoreDialogs={view === 'habits' && (!recoveryOpen || reviewingRecovery)}><HabitApp ref={habits} identity={identity} view={view} onStatus={setHabitStatus}/></RecoveryBoundary>
       <RecoveryBoundary blocked={recipeStatus === 'error' || recipeStatus === 'conflict'} isBlockedNow={() => !!recipes.current?.isRecoveryBlocked()} restoreDialogs={view === 'recipes' && (!recoveryOpen || reviewingRecovery)}><RecipeApp ref={recipes} identity={identity} view={view} onStatus={setRecipeStatus}/></RecoveryBoundary>
-      {view === 'settings' && backupsOpen && <div className="settings-card backup-card"><h3>Workout and habit backup</h3><p>Includes workouts and habits only, not recipes. Restoring saves each app separately and may partially complete.</p><div className="settings-actions"><button className="outline-button" onClick={exportFull}><ArrowDownToLine size={16} aria-hidden="true"/> Export workout and habit backup</button><label className="outline-button file-button" role="button" tabIndex={0} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.currentTarget.querySelector('input')?.click() } }}><RotateCcw size={16} aria-hidden="true"/> Restore workout and habit backup<input type="file" accept="application/json,.json" onChange={event => { void restoreFull(event.target.files?.[0]); event.target.value = '' }}/></label></div></div>}
-      {view === 'settings' && backupsOpen && <div className="settings-card backup-card"><h3>Full app backup</h3><p>Includes workouts, habits, recipes and active recipe phases. Apps restore separately and may partially complete.</p><div className="settings-actions"><button className="outline-button" onClick={exportAllApps}><ArrowDownToLine size={16} aria-hidden="true"/> Export full backup</button><label className="outline-button file-button" role="button" tabIndex={0} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.currentTarget.querySelector('input')?.click() } }}><RotateCcw size={16} aria-hidden="true"/> Restore full backup<input type="file" accept="application/json,.json" onChange={event => { void restoreAllApps(event.target.files?.[0]); event.target.value = '' }}/></label></div></div>}
+      {view === 'settings' && backupsOpen && <div className="settings-card backup-card"><h3>Full app backup <InfoTip label="About full app backups">Includes workouts, habits, recipes and active recipe phases. Credentials and browser preferences are excluded.</InfoTip></h3><p>Profile metadata and unsaved drafts are excluded.</p><div className="settings-actions"><button className="outline-button" onClick={exportAllApps}><ArrowDownToLine size={16} aria-hidden="true"/> Export full backup</button><label className="outline-button file-button" role="button" tabIndex={0} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); event.currentTarget.querySelector('input')?.click() } }}><RotateCcw size={16} aria-hidden="true"/> Restore full backup<input type="file" accept="application/json,.json" onChange={event => { void restoreAllApps(event.target.files?.[0]); event.target.value = '' }}/></label></div></div>}
       </div>
       {view === 'settings' && !backupsOpen && !avatarPickerOpen && !creditsOpen && <div className="settings-card update-settings"><h3>App updates</h3><p role="status">{({ unavailable: 'Update checks are unavailable in this browser or build.', checking: 'Checking for updates…', current: 'No update found.', available: 'An update is ready to install.', activating: 'Activating update…', activated: 'The update is ready to open.', error: 'Could not check for updates. Check your connection and try again.' })[update.status]}</p><button className="outline-button" disabled={update.status === 'unavailable' || update.status === 'checking' || update.status === 'activating'} onClick={() => void update.check()}>Check for updates</button></div>}
       {view === 'settings' && !backupsOpen && !avatarPickerOpen && !creditsOpen && <p className="app-version">The One Ring · v{appVersion}</p>}

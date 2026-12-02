@@ -214,7 +214,7 @@
 .avatar:has(.avatar-portrait) { padding: 0; overflow: hidden; }
 .profile-avatar-choice { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 13px 0; border-top: 1px solid #61583d; }
 .profile-avatar-choice > div { display: grid; gap: 5px; }
-.settings-row > div, .profile-avatar-choice > div { min-width: 0; overflow-wrap: anywhere; }
+.settings-row > span, .settings-row > div, .profile-avatar-choice > div { min-width: 0; overflow-wrap: anywhere; }
 .settings-row .avatar { flex: none; }
 .profile-avatar-choice strong { color: #f2ead7; font-size: 13px; }
 .profile-avatar-choice small { color: #c4bea9; font-size: 12px; }
@@ -233,3 +233,8 @@
 .character-art { width: min(76px, 100%); aspect-ratio: 1; flex: none; display: grid; place-items: center; border: 2px solid #a28b5b; border-radius: 50%; overflow: hidden; background: #303d2e; color: #ead7a1; font-size: 28px; }
 .character-art .avatar-portrait { width: 100%; height: 100%; }
 @media (max-width: 400px) { .character-grid { grid-template-columns: repeat(auto-fit, minmax(min(78px, 100%), 1fr)); gap: 8px; }.character-grid button { min-height: 119px; }.character-art { width: min(65px, 100%); } }
+
+.profile-avatar-button { padding: 0; cursor: pointer; min-width: 48px; min-height: 48px; }
+.profile-avatar-button:focus-visible { outline: 2px solid #f0ddb0; outline-offset: 3px; }
+.backup-card .settings-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); }
+.backup-card .settings-actions > button, .backup-card .settings-actions > label { min-height: 44px; justify-content: center; }

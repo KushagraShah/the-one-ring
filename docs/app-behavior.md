@@ -84,6 +84,8 @@ Markdown supports formatting/tables without executing raw HTML or loading extern
 
 Actions use labeled touch-sized controls, styled choices/details and in-app confirmations rather than native selects or JavaScript alert/confirm popups. Supporting content uses bounded views; the explicitly requested workout **Customize sets** disclosure is the exception. Choice dialogs show at most 40 options per page, search across all options and reopen on the current selection's page. Close controls use ×. Workout backdrop/Escape closing follows the same guarded close action; dragging from inside does not dismiss. Habit management, forms, Week correction and history use native dialogs with guarded close paths. Browser date/month/file pickers and leave-page warnings remain browser-controlled.
 
-Settings holds profile, backups and artwork credits. Avatar selection is a draft until **Save profile**; new/default profiles use Sauron. Retired avatar IDs still render without migration. Artwork provenance remains in [the assets README](../src/assets/README.md).
+Settings holds profile, backups and artwork credits. Avatar selection is a draft until **Save changes**; new/default profiles use Sauron. Retired avatar IDs still render without migration. Artwork provenance remains in [the assets README](../src/assets/README.md).
 
 Home presents three available app rings and six unassigned placeholders. The separate Dwarf-ring interaction randomly chooses four of seven rings for a dragon result; reduced motion skips animation. It resets on leaving, persists nothing and represents no background service. Elven rings are decorative.
+
+Sign-up checks public Auth settings when opened; unavailable or malformed settings leave the form usable. A disabled sign-up shows an administrator contact message and moves focus there if the sign-up form held focus; sign-in remains available.

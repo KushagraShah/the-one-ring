@@ -123,7 +123,7 @@ test('existing paired restore overwrites an older workout workspace and leaves r
   const server = await backend(page)
   await openBackups(page)
   const value = fullBackup()
-  await page.getByLabel('Restore workout and habit backup', { exact: true }).setInputFiles(file({ ...value, format: 1 }))
+  await page.getByLabel('Restore full backup', { exact: true }).setInputFiles(file({ ...value, format: 1 }))
   await page.getByRole('dialog', { name: 'Please confirm' }).getByRole('button', { name: 'Restore workout and habit backup', exact: true }).click()
   await expect.poll(() => server.attempts.length).toBe(1)
   expect(server.otherWrites).toHaveLength(0)

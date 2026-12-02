@@ -136,3 +136,4 @@
 .auth-page .auth-divider{color:#a6aba8}
 .auth-page .auth-divider:before,.auth-page .auth-divider:after{background:#484c4a}
 .auth-page .auth-message{color:#dfd5a5}
+.auth-page .auth-card > .auth-message[role="status"]{margin-top:16px;padding:12px 14px;border:1px solid #8a783f;border-radius:8px;background:rgba(174,142,54,.12);color:#f0dfab}

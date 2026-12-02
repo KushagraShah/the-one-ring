@@ -56,21 +56,17 @@ Insights shares previous/next month controls and a native month picker across Ov
 
 ## Recipes
 
-### Plans, rotation and sides
+### Plan and library
 
-Plan, Recipes, Shopping and Cooking are independent views. Two recipes per prep is a suggestion, not a limit. Chosen recipes and sides are snapshots: later edits/deletions produce notices without silently rewriting them. Applying a newer source is deliberate. Shopping and cooking retain independent copies, including when the plan is cleared.
+Plan is a persistent, user-curated collection. Existing rotation membership becomes plan membership; no recipes are suggested automatically. Recipes shows all ready recipes with plan membership marked; Ideas and Archived are separate. Marking an idea or archiving removes plan membership; restoring does not silently rejoin. User-defined cuisine tags are optional and can filter the library; an empty filtered view can clear its search and cuisine together. Confirmed **Finish and record** records today's local date; cancellation does not.
 
-Rotation membership is manual. Suggestions prefer never-prepared recipes, then the oldest recorded preparation date, excluding recipes already planned. Confirmed **Finish and record** records today's local date; cancellation does not. Ideas are saved incomplete library records. Ideas and archived recipes are excluded from new selection pickers; marking an idea or archiving removes rotation membership. Restoring does not silently rejoin rotation, and existing snapshots remain usable.
-
-Sides are reusable presets with an authored portion, nutrition and exact shopping text. Editing/deleting a preset does not alter an existing chosen copy. Combined per-meal nutrition requires both portion descriptions and all four usable macro values. Numeric values, decimals, approximations and ranges are supported. Missing/ambiguous values are not zero; nutrition is authored, never calculated from ingredients. Check whether a recipe's values already include its side. Side shopping text is copied once per planned meal without yield scaling.
-
-Repeated plan handoff adds only new meals; editing an already handed-off meal does not rewrite shopping. **Start next prep** confirms before clearing only the plan.
+The former temporary meal-prep and side editor is retired. Its saved meal snapshots and side presets remain in the workspace and backups but are not editable or available for new handoffs in this interface. Active shopping and cooking snapshots remain usable, including an active cooking side.
 
 ### Editing and importing
 
-Recipe detail, Add/Edit and the full recipe during cooking use separate styled dialogs, full-screen on phones. The guided editor separates Basics, Nutrition, Ingredients, Steps, Notes and Review. Major steps preserve paragraphs/nested lists. Structured fields generate displayed/exported Markdown; mismatched stored copies fail validation. Quick glance is authored, never generated.
+Recipe detail, the editor and the full recipe during cooking use separate styled dialogs, full-screen on phones. A compact Add recipe dialog offers manual entry or a single Markdown/JSON import path. The guided editor separates Basics, Nutrition, Ingredients, Steps, Notes and Review; cuisine tags and an optional chosen emoji are edited with the recipe draft, including for legacy Markdown. The emoji replaces the tile icon without changing the title or phase copies; plan membership remains labeled. Existing guided recipes can be reimported with replacement confirmation; canceling import uses the editor discard guard. A required name can be reached directly from Review. New saves open in Recipes or Ideas without clearing filters, with a direct route to a filtered-out save. Major steps preserve paragraphs/nested lists. Structured fields generate displayed/exported Markdown; mismatched stored copies fail validation. Quick glance is authored, never generated.
 
-Markdown/Notion-text and structured JSON import create a reviewable draft and retain the original source for comparison. Normal edits keep that source; reimport confirms replacement when the draft has content. The JSON object accepts text `title`, `description`, `portions`, `quickGlance`, `notes`; text arrays `fresh`, `pantry`, `steps`; and text-valued `nutrition` fields `scope`, `calories`, `protein`, `carbs`, `fat`.
+Markdown/Notion-text and structured JSON import create a reviewable draft and retain the original source for comparison. Normal edits keep that source; returning to Import within an import-started draft confirms replacement when the draft has content. The JSON object accepts text `title`, `description`, `portions`, `quickGlance`, `notes`; text arrays `fresh`, `pantry`, `steps`; and text-valued `nutrition` fields `scope`, `calories`, `protein`, `carbs`, `fat`.
 
 Import recognizes common headings, portions/yield, ingredient tables, per-portion nutrition and numbered instructions. Unsupported structures remain in the source with contextual warnings; conflicting recognized macros are left blank for author review. Batch-only nutrition is not adopted as per-portion data. Compare extracted fields with the original before saving.
 
@@ -78,9 +74,9 @@ Legacy Markdown retains its template/extraction semantics until explicit guided 
 
 ### Shopping and cooking
 
-Shopping keeps stable item order, distinct Have/Bought buttons, a Need reset and counts. Recipes/items can be appended, edited or removed without changing sources or clearing existing statuses. Ending shopping confirms remaining Need items and unadded text.
+Shopping and cooking pickers open on Plan, with a separate Other ready recipes view. Shopping selections remain visible as checked rows and removable across views; selections from the other view identify their plan status. Ideas and archived recipes are excluded. Shopping keeps stable item order, distinct Have/Bought buttons, a Need reset and counts. Recipes/items can be appended, edited or removed without changing sources or clearing existing statuses. Ending shopping confirms remaining Need items and unadded text.
 
-Cooking starts directly from its picker, a recipe or a planned snapshot, retaining any chosen side. Steps and the full recipe render Markdown. Closing the independently scrollable full-recipe dialog returns to the same step. Confirmed cancellation discards cooking progress; restarting with a saved recipe is explicit and preserves the cooking side. Older shopping snapshots without source identities explain that changes cannot be checked.
+Cooking starts directly from its picker or a ready recipe. An existing cooking snapshot retains any previously chosen side. Steps and the full recipe render Markdown. Closing the independently scrollable full-recipe dialog returns to the same step. Confirmed cancellation discards cooking progress; restarting with a saved recipe is explicit and preserves the cooking side. Older shopping snapshots without source identities explain that changes cannot be checked.
 
 Markdown supports formatting/tables without executing raw HTML or loading external images. There is no ingredient-derived nutrition, automatic scaling, pantry inventory, AI service, scraping or photo support.
 

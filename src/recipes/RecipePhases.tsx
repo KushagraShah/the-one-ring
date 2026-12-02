@@ -12,7 +12,7 @@ type ShoppingProps = {
   addItem: () => void
   editItem: (item: ShoppingItem) => void
   removeItem: (item: ShoppingItem) => void
-  addRecipes: () => void
+  addRecipes: (event: React.MouseEvent<HTMLButtonElement>) => void
   sourceNotice: string
   end: () => void
 }
@@ -38,9 +38,12 @@ export function ShoppingList({ items, changeItem, manualItem, setManualItem, add
   </section>
 }
 
-export function CookingPicker({ recipes, start }: { recipes: Recipe[]; start: (recipe: Recipe) => void }) {
-  return <section className="recipe-panel cooking-picker"><span className="recipe-kicker">COOKING</span><h2>Choose a recipe</h2><p>Start here, or come back to an in-progress recipe at any time.</p>
-    {recipes.length ? <div className="cooking-choices">{recipes.map(recipe => { const parsed = recipeView(recipe); return <article key={recipe.id} className="cooking-choice"><div><h3>{parsed.title}</h3><p>{parsed.portions ? `${parsed.portions} portions` : 'Portions not specified'}</p></div><button className="recipe-primary" onClick={() => start(recipe)} aria-label={`Start cooking ${parsed.title}`}>Start cooking</button></article> })}</div> : <p>Add a recipe in Recipes before starting to cook.</p>}
+export function CookingPicker({ recipes, planned, start }: { recipes: Recipe[]; planned: string[]; start: (recipe: Recipe) => void }) {
+  const [showOther, setShowOther] = useState(false)
+  const visible = recipes.filter(recipe => showOther ? !planned.includes(recipe.id) : planned.includes(recipe.id))
+  return <section className="recipe-panel recipe-picker cooking-picker"><h2>Choose a recipe</h2>
+    <div className="recipe-library-views" role="group" aria-label="Recipe choices"><button aria-pressed={!showOther} onClick={() => setShowOther(false)}>Plan</button><button aria-pressed={showOther} onClick={() => setShowOther(true)}>Other ready recipes</button></div>
+    {visible.length ? <div className="cooking-choices">{visible.map(recipe => { const parsed = recipeView(recipe); return <article key={recipe.id} className="cooking-choice"><div><h3>{parsed.title}</h3><p>{parsed.portions ? `${parsed.portions} portions` : 'Portions not specified'}</p></div><button className="recipe-primary" onClick={() => start(recipe)} aria-label={`Start cooking ${parsed.title}`}>Start cooking</button></article> })}</div> : <p>{showOther ? 'No other ready recipes.' : recipes.length ? 'No recipes in your plan yet. Choose the Other ready recipes tab.' : 'No recipes in your plan yet.'}</p>}
   </section>
 }
 
@@ -53,7 +56,7 @@ export function CookingPhase({ recipe, side, step, move, finish, cancel, sourceN
     {side && <div className="recipe-macros"><strong>Planned side: {side.name}</strong><p>{side.portion || 'Portion not specified'} · {nutritionText(side.nutrition) || 'Nutrition not added'}</p></div>}
     {sourceNotice && <div className="cooking-source-notice"><p className="recipe-warning" role="status">{sourceNotice}</p>{restart && <button onClick={restart}>Restart with saved recipe</button>}</div>}
     {parsed.warnings.some(warning => warning.toLowerCase().includes('instruction')) && <p className="recipe-warning">Some instructions may not appear as steps. Check the full recipe before cooking.</p>}
-    {parsed.steps.length ? <><div className="recipe-step"><small>STEP {step + 1} OF {parsed.steps.length}</small><RecipeMarkdown text={parsed.steps[step]}/></div><div className="cooking-controls"><button disabled={step === 0} onClick={() => move(step - 1)}>← Previous</button><button className="recipe-primary" disabled={step >= parsed.steps.length - 1} onClick={() => move(step + 1)}>Next →</button></div></> : <p>Steps were not recognized; use the full recipe.</p>}
+    {parsed.steps.length ? <><div className="recipe-step" role="status" aria-live="polite" aria-atomic="true"><small>STEP {step + 1} OF {parsed.steps.length}</small><RecipeMarkdown text={parsed.steps[step]}/></div><div className="cooking-controls"><button disabled={step === 0} onClick={() => move(step - 1)}>← Previous</button><button className="recipe-primary" disabled={step >= parsed.steps.length - 1} onClick={() => move(step + 1)}>Next →</button></div></> : <p>Steps were not recognized; use the full recipe.</p>}
     <div className="cooking-ingredients"><h3>Quick glance</h3>{parsed.quickGlance ? <RecipeMarkdown text={parsed.quickGlance}/> : <p>No quick glance was included in this recipe. Add a <code>## Quick glance</code> section when editing it.</p>}</div>
     <div className="recipe-actions"><button ref={fullRecipeButton} onClick={() => setFullRecipe(true)}>View full recipe</button><button onClick={finish}>Finish cooking</button><button onClick={cancel}>Cancel cooking</button></div>
     {fullRecipe && <CookingRecipeWindow title={parsed.title} markdown={recipe.markdown} close={closeFullRecipe}/>}

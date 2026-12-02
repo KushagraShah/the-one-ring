@@ -1,3 +1,4 @@
+import { isRecipeEmoji } from './emoji'
 import { WORKSPACE_LIMIT, utf8Bytes } from '../backupLimits'
 
 export type Nutrition = { scope: string; calories: string; protein: string; carbs: string; fat: string }
@@ -6,7 +7,7 @@ export type Recipe = { id: string; markdown: string; content?: RecipeContent; so
 export type Side = { id: string; name: string; portion: string; shopping: string; nutrition: Nutrition }
 export type PlannedMeal = { id: string; recipe: Recipe; side?: Side }
 export type ShoppingItem = { id: string; recipe: string; text: string; pantry: boolean; state: 'needed' | 'have' | 'bought' }
-export type RecipeMeta = { idea: boolean; archived: boolean; rotation: boolean; lastPrepared?: string }
+export type RecipeMeta = { idea: boolean; archived: boolean; rotation: boolean; lastPrepared?: string; cuisines?: string[]; emoji?: string }
 export type RecipeData = { version: 3; recipes: Recipe[]; shopping: { items: ShoppingItem[]; sources?: Recipe[]; planned?: string[] } | null; cooking: { recipe: Recipe; step: number; side?: Side } | null; meta: Record<string, RecipeMeta>; sides: Side[]; plan: PlannedMeal[] }
 export const emptyRecipes = (): RecipeData => ({ version: 3, recipes: [], shopping: null, cooking: null, meta: {}, sides: [], plan: [] })
 
@@ -90,7 +91,7 @@ export function parseRecipeData(input: string): RecipeData {
   if (obj(value.shopping) && value.shopping.sources !== undefined && (!Array.isArray(value.shopping.sources) || !value.shopping.sources.every(recipe) || new Set(value.shopping.sources.map(r => r.id)).size !== value.shopping.sources.length)) throw Error('Invalid shopping sources')
   if (obj(value.shopping) && value.shopping.planned !== undefined && (!Array.isArray(value.shopping.planned) || !value.shopping.planned.every(id => typeof id === 'string') || new Set(value.shopping.planned).size !== value.shopping.planned.length)) throw Error('Invalid planned shopping sources')
   if (value.cooking !== null && (!obj(value.cooking) || !recipe(value.cooking.recipe) || (value.cooking.side !== undefined && !side(value.cooking.side)) || !Number.isInteger(value.cooking.step) || (value.cooking.step as number) < 0 || (value.cooking.step as number) >= Math.max(1, recipeView(value.cooking.recipe).steps.length))) throw Error('Invalid cooking')
-  if (value.version !== 1 && (!obj(value.meta) || !Object.values(value.meta).every(m => obj(m) && typeof m.idea === 'boolean' && typeof m.archived === 'boolean' && typeof m.rotation === 'boolean' && (m.lastPrepared === undefined || typeof m.lastPrepared === 'string')))) throw Error('Invalid recipe metadata')
+  if (value.version !== 1 && (!obj(value.meta) || !Object.values(value.meta).every(m => obj(m) && typeof m.idea === 'boolean' && typeof m.archived === 'boolean' && typeof m.rotation === 'boolean' && (m.lastPrepared === undefined || typeof m.lastPrepared === 'string') && (m.emoji === undefined || isRecipeEmoji(m.emoji)) && (m.cuisines === undefined || (Array.isArray(m.cuisines) && m.cuisines.every((tag: unknown) => typeof tag === 'string' && !!tag.trim()) && new Set(m.cuisines.map((tag: string) => tag.trim().toLowerCase())).size === m.cuisines.length))))) throw Error('Invalid recipe metadata')
   if (value.version !== 3) return { ...emptyRecipes(), recipes: value.recipes, shopping: value.shopping, cooking: value.cooking, meta: value.version === 2 ? value.meta : {} } as RecipeData
   if (!Array.isArray(value.sides) || !value.sides.every(side) || new Set(value.sides.map(s => s.id)).size !== value.sides.length) throw Error('Invalid sides')
   if (!Array.isArray(value.plan) || !value.plan.every(p => obj(p) && typeof p.id === 'string' && recipe(p.recipe) && (p.side === undefined || side(p.side))) || new Set(value.plan.map(p => p.id)).size !== value.plan.length) throw Error('Invalid meal plan')

@@ -66,3 +66,20 @@ test('demo exercise cycle definitions, current coverage and authored history sha
   assert.equal(advanceRotations([cycle], [completed], [])[0], cycle, 'unfinished or cancelled selection does not advance')
   assert.equal(advanceRotations([cycle], [{ ...chosen, rotationGroupId: cycle.id }], [chosen.name])[0], cycle, 'a normal replacement cannot advance coverage')
 })
+
+test('recipe demo is valid, fresh, synthetic and self-contained', async () => {
+  const { demoRecipes } = await import('../src/recipes/demo')
+  const { parseRecipeData, recipeView } = await import('../src/recipes/model')
+  const a = demoRecipes(), b = demoRecipes()
+  assert.deepEqual(parseRecipeData(JSON.stringify(a)), a)
+  assert.notDeepEqual(a.recipes.map(r => r.id), b.recipes.map(r => r.id))
+  const ready = a.recipes.filter(r => !a.meta[r.id]?.idea && !a.meta[r.id]?.archived)
+  assert.ok(ready.filter(r => a.meta[r.id].rotation).length >= 2)
+  assert.ok(ready.filter(r => !a.meta[r.id].rotation).length >= 2)
+  assert.ok(ready.every(r => recipeView(r).ingredients.length && recipeView(r).steps.length && !recipeView(r).macros))
+  assert.ok(a.recipes.some(r => a.meta[r.id]?.idea))
+  assert.ok(a.recipes.some(r => a.meta[r.id]?.archived))
+  assert.ok(ready.some(r => !a.meta[r.id].cuisines?.length))
+  a.recipes[0].markdown = 'changed'
+  assert.notEqual(b.recipes[0].markdown, 'changed')
+})

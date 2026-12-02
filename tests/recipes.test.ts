@@ -55,6 +55,15 @@ test('workspace validation keeps phase snapshots and rejects invalid data', () =
   assert.throws(() => parseRecipeData(JSON.stringify({ ...data, shopping: { items: [], sources: [recipe, recipe] } })))
 })
 
+test('cuisine metadata is optional, preserved and validated', () => {
+  const id = '00000000-0000-4000-8000-000000000001'
+  const base = { ...emptyRecipes(), meta: { [id]: { idea: false, archived: false, rotation: true, cuisines: ['Indian', 'Italian'] } } }
+  assert.deepEqual(parseRecipeData(JSON.stringify(base)), base)
+  for (const cuisines of [[''], ['Indian', ' indian '], [3], 'Indian']) {
+    assert.throws(() => parseRecipeData(JSON.stringify({ ...base, meta: { [id]: { ...base.meta[id], cuisines } } })))
+  }
+})
+
 test('legacy recipe workspaces upgrade without changing phase snapshots', () => {
   const recipe = { id: '00000000-0000-4000-8000-000000000001', markdown: template }
   const old = { version: 1, recipes: [recipe], shopping: { items: [], sources: [recipe] }, cooking: { recipe, step: 1 } }
@@ -177,4 +186,34 @@ test('recipe save retries the same operation and rejects conflicts', async () =>
   assert.equal(statuses.at(-1), 'saved'); assert.deepEqual(requests[0], requests[1])
   mode = 'conflict'; store.update({ ...data, shopping: { items: [] } }); await new Promise(resolve => setTimeout(resolve, 0))
   assert.equal(statuses.at(-1), 'conflict')
+})
+
+test('shopping confirmation rechecks snapshot and eligibility after awaiting', async () => {
+  const { shoppingSelectionStillEligible } = await import('../src/recipes/shoppingEligibility')
+  const { emptyRecipes } = await import('../src/recipes/model')
+  const recipe = { id: 'r', markdown: '# Soup\n\n## Ingredients\n- beans\n\n## Instructions\n1. Cook' }
+  const initial = { ...emptyRecipes(), recipes: [recipe], meta: { r: { idea: false, archived: false, rotation: true } } }
+  assert.equal(shoppingSelectionStillEligible(initial, structuredClone(initial), [recipe]), true)
+  const archived = structuredClone(initial); archived.meta.r.archived = true
+  assert.equal(shoppingSelectionStillEligible(initial, archived, [recipe]), false)
+  const changed = structuredClone(initial); changed.recipes[0].markdown += ' later'
+  assert.equal(shoppingSelectionStillEligible(initial, changed, [recipe]), false)
+  const listChanged = { ...initial, shopping: { items: [], sources: [recipe] } }
+  assert.equal(shoppingSelectionStillEligible(initial, listChanged, [recipe]), false)
+})
+
+test('recipe emoji validation and metadata round trip preserve snapshots and unknown fields', async () => {
+  const { isRecipeEmoji, titleEmojiPrefixLength } = await import('../src/recipes/emoji')
+  for (const emoji of ['🍝', '👩🏽‍🍳', '❤️', '🇮🇳', '1️⃣']) assert.equal(isRecipeEmoji(emoji), true, emoji)
+  for (const value of ['', 'a', '🍝🍜', '🍝x', '🍝'.repeat(40), '1', '🍝\u0301']) assert.equal(isRecipeEmoji(value), false, value)
+  assert.equal(titleEmojiPrefixLength('🍲 Tofu', '🍲'), '🍲'.length)
+  assert.equal(titleEmojiPrefixLength('🍽️ Dinner', '🍽'), '🍽️'.length)
+  assert.equal(titleEmojiPrefixLength('🍽 Dinner', '🍽️'), '🍽'.length)
+  assert.equal(titleEmojiPrefixLength('👩🏽‍🍳 Meal', '👩🏻‍🍳'), 0)
+  assert.equal(titleEmojiPrefixLength('👩🏽‍🍳 Meal', '👩'), 0)
+  const recipe = { id: '00000000-0000-4000-8000-000000000001', markdown: '# 🍲 Tofu' }
+  const data = { ...emptyRecipes(), recipes: [recipe], cooking: { recipe, step: 0 }, meta: { [recipe.id]: { idea: false, archived: false, rotation: true, emoji: '👩🏽‍🍳', future: 'keep' } } }
+  assert.deepEqual(parseRecipeData(JSON.stringify(data)), data)
+  assert.throws(() => parseRecipeData(JSON.stringify({ ...data, meta: { [recipe.id]: { ...data.meta[recipe.id], emoji: 'not emoji' } } })))
+  assert.equal(parseRecipeData(JSON.stringify({ ...data, version: 2 })).meta[recipe.id].emoji, '👩🏽‍🍳')
 })

@@ -4,6 +4,7 @@ import { demoWorkoutBackup } from '../../src/workout/demo'
 import { sampleDays } from '../../src/workout/sampleDays'
 import { workspaceDocuments } from '../../src/workout/workspace'
 import { shiftDate, type Habit, type HabitData } from '../../src/habits/model'
+import { emptyRecipes } from '../../src/recipes/model'
 import { customizeSets } from './workout-test-backend'
 
 const owner = '10000000-0000-4000-8000-000000000001'
@@ -1331,6 +1332,12 @@ test('same-app habit conflict preserves an open habit form in a manual draft exp
 
 test('a failed recipe workspace can be set aside without losing its editor draft', async ({ page }) => {
   await fakeBackend(page)
+  await page.route(/\/rest\/v1\/rpc\/tor_online_recipe_read$/, async route => {
+    const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' }
+    if (route.request().method() === 'OPTIONS') { await route.fulfill({ status: 204, headers }); return }
+    const data = { ...emptyRecipes(), recipes: [{ id: '00000000-0000-4000-8000-000000000001', markdown: '# Existing recipe' }] }
+    await route.fulfill({ status: 200, contentType: 'application/json', headers, body: JSON.stringify({ revision: 1, data }) })
+  })
   await page.goto('/')
   let release!: () => void
   const gate = new Promise<void>(resolve => { release = resolve })
@@ -1340,13 +1347,15 @@ test('a failed recipe workspace can be set aside without losing its editor draft
     await route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ status: 'conflict' }) })
   })
   await openApp(page, 'Recipes')
-  await page.getByRole('button', { name: 'Paste Markdown' }).click()
-  await page.getByLabel('Recipe Markdown').fill('# Pending recipe')
-  await page.getByRole('button', { name: 'Review recipe' }).click()
+  await page.getByRole('button', { name: '+ Add recipe' }).click()
+  await page.getByRole('button', { name: 'Import recipe', exact: true }).click()
+  await page.getByLabel('Markdown or JSON', { exact: true }).fill('# Pending recipe')
+  await page.getByRole('button', { name: 'Review imported recipe' }).click()
   await page.getByRole('button', { name: 'Save recipe' }).click()
   await expect.poll(() => writes).toBe(1)
   await page.getByRole('button', { name: 'Close recipe' }).click()
-  await page.getByRole('button', { name: 'Paste Markdown' }).click()
+  await page.getByRole('button', { name: /Existing recipe/ }).click()
+  await page.getByRole('button', { name: 'Edit recipe' }).click()
   await page.getByLabel('Recipe Markdown').fill('# Keep recipe draft')
   release()
   const recovery = page.getByRole('dialog', { name: 'Save recovery' })

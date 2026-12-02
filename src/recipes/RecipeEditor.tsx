@@ -1,17 +1,22 @@
 import { useEffect, useRef } from 'react'
+import { EmojiPicker } from './EmojiPicker'
 import { parseMarkdown } from './model'
 
 type Editor = { id: string | null; markdown: string; original: string }
 type Props = {
   editor: Editor
   review: boolean
+  cuisines: string
+  emoji: string
+  changeEmoji: (value: string) => void
+  changeCuisines: (value: string) => void
   change: (markdown: string) => void
   setReview: (review: boolean) => void
   close: () => void
   save: () => void
 }
 
-export function RecipeEditor({ editor, review, change, setReview, close, save }: Props) {
+export function RecipeEditor({ editor, review, cuisines, emoji, changeEmoji, changeCuisines, change, setReview, close, save }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const title = useRef<HTMLHeadingElement>(null)
   const body = useRef<HTMLDivElement>(null)
@@ -32,7 +37,7 @@ export function RecipeEditor({ editor, review, change, setReview, close, save }:
     if (body.current) body.current.scrollTop = 0
     title.current?.focus()
   }, [review])
-  return <dialog ref={dialog} className="recipe-detail-dialog recipe-editor-dialog" aria-labelledby="recipe-editor-title" onCancel={event => { event.preventDefault(); close() }}>
+  return <dialog ref={dialog} className="recipe-detail-dialog recipe-editor-dialog" aria-labelledby="recipe-editor-title" onCancel={event => { if (event.target !== event.currentTarget) return; event.preventDefault(); close() }}>
     <div className="recipe-detail-shell">
       <header className="recipe-detail-top"><span>{review ? 'RECIPE IMPORT' : 'RECIPE BOOK'}</span><button type="button" className="recipe-detail-close" aria-label="Close editor" onClick={close}>×</button></header>
       <div className="recipe-detail-body" ref={body}>
@@ -47,7 +52,7 @@ export function RecipeEditor({ editor, review, change, setReview, close, save }:
         </section> : <section className="recipe-panel recipe-editor">
           <h2 id="recipe-editor-title" ref={title} tabIndex={-1}>{editor.id ? 'Edit recipe' : 'Add recipe'}</h2>
           <p>Paste Markdown using the template. The original text is preserved.</p>
-          <label>Recipe Markdown<textarea value={editor.markdown} onChange={event => change(event.target.value)} rows={16}/></label>
+          <div className="recipe-name-row"><label>Cuisines<input value={cuisines} onChange={event => changeCuisines(event.target.value)} placeholder="e.g. Italian, Indian"/></label><EmojiPicker value={emoji} change={changeEmoji}/></div><label>Recipe Markdown<textarea value={editor.markdown} onChange={event => change(event.target.value)} rows={16}/></label>
           <div className="recipe-actions"><button className="recipe-primary" onClick={() => setReview(true)}>Review recipe</button><button onClick={close}>Cancel</button></div>
         </section>}
       </div>
